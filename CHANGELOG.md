@@ -7,7 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - not yet released
+### Changed
+
+- **`nereus clean` no longer guesses from folder names.** An entry is
+  removed only when its contents prove what it is: only log and crash report
+  files; only Squirrel updater state; a Firefox or Chromium disk cache; only
+  Apple's URL cache (`Cache.db`, `fsCachedData`) or a valid `CACHEDIR.TAG`;
+  the Go build cache or pip's cache layout (developer caches, opt in with
+  `--include developer`). Everything else is reported as **Unrecognized** and
+  is never removed, with any flag.
+- Web caches are found inside larger folders, so only the cache is removed:
+  for example a Firefox profile's `cache2` or Spotify's Chromium `Cache`,
+  never Spotify's other data.
+- `nereus clean --dry-run` shows how each item was recognized and lists the
+  unrecognized entries it keeps.
+- `--include media` is removed; `--include all` now means every removable
+  category.
+- The menu bar shows the unrecognized size as "never removed".
+
+### Fixed
+
+- The menu bar's login item restarts NEREUS after a crash, and a second copy
+  exits successfully so launchd does not loop.
+
+## [1.0.0] - 2026-12-11
 
 First feature-complete version, covering roadmap phases 0 to 7.
 

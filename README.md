@@ -39,7 +39,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 | `nereus monitor` | The dashboard, live |
 | `nereus menubar` | NEREUS in the macOS menu bar: live CPU, memory, disk, battery, temperature, top processes, largest home items, and cache cleanup with a native confirmation |
 | `nereus status` | One-shot overview: CPU, memory, temperature, battery, disks and top processes |
-| `nereus clean` | Remove caches (`~/Library/Caches`) and logs (`~/Library/Logs`) that are safe to remove; developer and media caches only with `--include` |
+| `nereus clean` | Remove caches (`~/Library/Caches`) and logs (`~/Library/Logs`) whose contents prove they are safe to remove; developer caches only with `--include developer` |
 | `nereus analyze [PATH]` | Largest folders and files below a directory |
 | `nereus uninstall [APP]` | List applications, or remove one together with its files in `~/Library` |
 | `nereus dev rust` | Remove Rust `target` directories (only real Cargo build output) |
@@ -52,20 +52,26 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 | `nereus optimize` | Maintenance: reset Quick Look cache, re-register apps with Launch Services; shows DNS flush commands to run yourself |
 | `nereus doctor` | Check macOS version, disk space, installed tools and permissions |
 
-`nereus clean` sorts everything it finds by how safe it is to remove:
+`nereus clean` does not guess from folder names. It removes an entry only
+when the entry's contents prove what it is:
 
-| Category | Removed by default | Example | What removing it means |
-|---|---|---|---|
-| Logs & crash reports | yes | `~/Library/Logs/DiagnosticReports` | Only used for troubleshooting |
-| Updater leftovers | yes | `*.ShipIt`, `*.installer`, autoupdate | Updates that were already applied |
-| Browser caches | yes | Firefox, Chrome | Websites load a little slower the first time |
-| App caches | yes | other applications | Applications recreate them when needed |
-| Developer caches | no: `--include developer` | `go-build`, `gopls`, `pip`, `typescript` | Safe, but the next build or install is slower |
-| Media & offline content | no: `--include media` | Spotify, Slack, Discord, WhatsApp | May contain downloaded music, video or chat media |
+| Proof found on disk | Category | Removed |
+|---|---|---|
+| Every file is a log or crash report (`.log`, `.ips`, `.diag`, …) | Logs & crash reports | by default |
+| Only Squirrel updater state (`ShipItState.plist`, `ShipIt_*.log`) | Updater leftovers | by default |
+| A Firefox (`cache2/entries`) or Chromium (`Cache/index`, `Cache_Data/`) disk cache | Web caches | by default |
+| Only Apple's URL cache (`Cache.db`, `fsCachedData`), or a valid `CACHEDIR.TAG` | App caches | by default |
+| The Go build cache (`README` from the Go toolchain and `trim.txt`), or pip's cache layout | Developer caches | with `--include developer` |
+| Anything else | Unrecognized | **never** |
 
-`nereus clean --dry-run` shows every item by category and what was kept.
-It never touches caches of macOS itself (`com.apple.*` and other system
-services), empty entries, or anything you list in `[clean] exclude`.
+Web caches are found inside other folders too: for Firefox only the
+profile's `cache2` folder is removed, and for an app built on Chromium (such
+as Spotify) only its `Cache` folder, never its other data.
+
+`nereus clean --dry-run` shows how each item was recognized and lists the
+unrecognized entries it keeps. It never touches caches of macOS itself
+(`com.apple.*` and other system services), empty entries, or anything you
+list in `[clean] exclude`.
 
 ## Screenshots
 
@@ -78,7 +84,7 @@ _A screenshot or recording of the dashboard will be added here._
 
 ## Installation
 
-**Homebrew** (once the first release and tap are published):
+**Homebrew**:
 
 ```sh
 brew install SaipulImdn/tap/nereus
@@ -130,11 +136,11 @@ processes, the largest items in your home folder (click one to reveal it in
 Finder) and how much space caches use. Nothing opens Terminal.
 
 **Clean Safe Caches…** removes the default categories of `nereus clean`
-(logs, updater leftovers, browser and app caches). **Clean Developer
+(logs, updater leftovers, web and app caches). **Clean Developer
 Caches…** is separate. Both show a native confirmation dialog with totals per
 category and the largest items, remove only after you confirm (to the Trash by
-default), and report the result in a notification. Media and offline content
-such as Spotify's cache is never removed from the menu bar.
+default), and report the result in a notification. Unrecognized entries are
+never removed.
 
 **Launch at Login** installs a login item
 (`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`) that

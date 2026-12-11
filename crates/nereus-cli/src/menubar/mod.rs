@@ -9,8 +9,8 @@
 //! safety model as `nereus clean`: they scan, show a native confirmation
 //! dialog listing what will be removed by category, and only then remove items
 //! through the guarded `Remover` (to the Trash unless the configuration says
-//! otherwise), finishing with a notification. Media and offline content (for
-//! example Spotify's cache) is never removed from the menu bar.
+//! otherwise), finishing with a notification. Entries NEREUS cannot prove
+//! are caches (for example Spotify's folder) are never removed.
 
 mod icon;
 mod launcher;
@@ -116,7 +116,7 @@ impl From<&nereus_cleaner::Scan> for CacheTotals {
         Self {
             safe: scan.size_of(&Category::DEFAULT),
             developer: scan.size_of(&[Category::Developer]),
-            kept: scan.size_of(&[Category::Media]),
+            kept: scan.size_of(&[Category::Unrecognized]),
         }
     }
 }
@@ -163,7 +163,7 @@ fn build_menu(dirs: &UserDirs) -> anyhow::Result<(Menu, Items)> {
         reclaimable: info("Safe to clean: measuring…"),
         clean: MenuItem::new(CLEAN_SAFE_LABEL, true, None),
         clean_developer: MenuItem::new(CLEAN_DEVELOPER_LABEL, true, None),
-        kept: info("Media & offline content: kept"),
+        kept: info("Unrecognized: never removed"),
         login: CheckMenuItem::new(
             "Launch at Login",
             true,
@@ -368,8 +368,7 @@ fn set_largest(items: &mut Items, dirs: &UserDirs, entries: Vec<(PathBuf, u64)>)
 const CLEAN_SAFE_LABEL: &str = "Clean Safe Caches…";
 const CLEAN_DEVELOPER_LABEL: &str = "Clean Developer Caches…";
 
-/// What a menu cleanup removes. Media and offline content is never removed
-/// from the menu bar; use `nereus clean --include media` for that.
+/// What a menu cleanup removes. Unrecognized entries are never removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
     /// Logs, updater leftovers, browser and app caches.
@@ -406,7 +405,7 @@ impl From<CacheTotals> for CacheLines {
         Self {
             safe: format!("Safe to clean: {}", format_bytes(t.safe)),
             developer: format!("{CLEAN_DEVELOPER_LABEL} ({})", format_bytes(t.developer)),
-            kept: format!("Media & offline content: {} (kept)", format_bytes(t.kept)),
+            kept: format!("Unrecognized: {} (never removed)", format_bytes(t.kept)),
         }
     }
 }
@@ -505,7 +504,7 @@ fn clean_summary(plan: &Plan, home: &Path, mode: RemovalMode, selection: Selecti
         text.push_str(&format!("…and {rest} more.\n"));
     }
     text.push_str(match selection {
-        Selection::Safe => "\nKept: developer caches, and media & offline content (such as Spotify or chat downloads).",
+        Selection::Safe => "\nEvery item above was recognized from its contents (for example Cache.db, a browser disk cache, or only .log files). Developer caches and anything NEREUS cannot prove is a cache are kept.",
         Selection::Developer => "\nThe next build or package install downloads and rebuilds these, so it is slower once.",
     });
     text
@@ -729,11 +728,11 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("Browser caches: 30.0 MB (5): websites load"),
+            text.contains("Web caches: 30.0 MB (5): web pages and images"),
             "{text}"
         );
         assert!(
-            text.contains("App caches: 25.0 MB (5): applications recreate"),
+            text.contains("App caches: 25.0 MB (5): the app downloads"),
             "{text}"
         );
         assert!(
@@ -741,7 +740,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("…and 2 more."), "{text}");
-        assert!(text.contains("Kept: developer caches, and media"), "{text}");
+        assert!(text.contains("recognized from its contents"), "{text}");
 
         let permanent = clean_summary(
             &plan(),
@@ -753,9 +752,9 @@ mod tests {
     }
 
     #[test]
-    fn menu_never_selects_media() {
+    fn menu_never_selects_unrecognized() {
         for selection in [Selection::Safe, Selection::Developer] {
-            assert!(!selection.categories().contains(&Category::Media));
+            assert!(!selection.categories().contains(&Category::Unrecognized));
         }
         assert!(!Selection::Safe.categories().contains(&Category::Developer));
     }
@@ -769,7 +768,7 @@ mod tests {
         });
         assert_eq!(lines.safe, "Safe to clean: 1.1 GB");
         assert_eq!(lines.developer, "Clean Developer Caches… (2.9 GB)");
-        assert_eq!(lines.kept, "Media & offline content: 2.4 GB (kept)");
+        assert_eq!(lines.kept, "Unrecognized: 2.4 GB (never removed)");
     }
 
     #[test]

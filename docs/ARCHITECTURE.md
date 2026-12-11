@@ -78,6 +78,19 @@ disagree.
 
 ## Safety model
 
+Safety has two layers: *what* is proposed, and *where* removal is allowed.
+
+**What is proposed.** Commands propose an item only on evidence from its
+contents, never from its name alone. `nereus-cleaner` recognizes Apple's URL
+cache layout, Firefox and Chromium disk caches, Squirrel updater state,
+`CACHEDIR.TAG`, the Go build cache README and pip's layout, and directories
+that hold only log files; everything else is `Unrecognized`, which
+`Scan::plan` never includes. `nereus dev` follows the same rule (Cargo
+`target` directories need `CACHEDIR.TAG` next to a `Cargo.toml`; the Go cache
+needs its README and `trim.txt`).
+
+**Where removal is allowed.**
+
 All removals go through `nereus_platform::Remover`, the only code that moves
 or deletes user data. Before every single item it calls `SafetyGuard::check`,
 which accepts a path only if:

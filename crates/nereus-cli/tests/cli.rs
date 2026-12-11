@@ -98,22 +98,28 @@ fn no_arguments_without_terminal_prints_help() {
 #[test]
 fn clean_dry_run_lists_items_and_changes_nothing() {
     let sandbox = Sandbox::new();
-    let cache = sandbox.write("Library/Caches/com.example.app/blob", 40_000);
+    let cache = sandbox.write("Library/Caches/com.example.app/Cache.db", 40_000);
     sandbox.write("Library/Caches/com.apple.Safari/blob", 40_000);
 
+    sandbox.write("Library/Caches/com.unknown.app/settings.json", 40_000);
     let output = sandbox.run(&["clean", "--dry-run"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.contains("~/Library/Caches/com.example.app"), "{text}");
     assert!(!text.contains("com.apple.Safari"), "{text}");
     assert!(text.contains("Dry run: nothing was changed"), "{text}");
+    let kept = text.split("Kept (not removed)").nth(1).unwrap_or_default();
+    assert!(
+        kept.contains("~/Library/Caches/com.unknown.app"),
+        "unrecognized entries are listed as kept: {text}"
+    );
     assert!(cache.exists());
 }
 
 #[test]
 fn clean_refuses_without_yes_when_not_interactive() {
     let sandbox = Sandbox::new();
-    let cache = sandbox.write("Library/Caches/com.example.app/blob", 40_000);
+    let cache = sandbox.write("Library/Caches/com.example.app/Cache.db", 40_000);
 
     let output = sandbox.run(&["clean"]);
     assert_eq!(output.status.code(), Some(1));
@@ -128,7 +134,7 @@ fn clean_refuses_without_yes_when_not_interactive() {
 #[test]
 fn clean_with_yes_moves_items_to_trash() {
     let sandbox = Sandbox::new();
-    sandbox.write("Library/Caches/com.example.app/blob", 40_000);
+    sandbox.write("Library/Caches/com.example.app/Cache.db", 40_000);
     sandbox.write("Library/Logs/SomeApp/app.log", 10_000);
     let kept = sandbox.write("Library/Caches/com.apple.kept/blob", 10_000);
 
@@ -141,7 +147,12 @@ fn clean_with_yes_moves_items_to_trash() {
     );
     assert!(!sandbox.home.join("Library/Caches/com.example.app").exists());
     assert!(!sandbox.home.join("Library/Logs/SomeApp").exists());
-    assert!(sandbox.home.join(".Trash/com.example.app/blob").exists());
+    assert!(
+        sandbox
+            .home
+            .join(".Trash/com.example.app/Cache.db")
+            .exists()
+    );
     assert!(sandbox.home.join(".Trash/SomeApp/app.log").exists());
     assert!(kept.exists());
     assert!(
@@ -153,7 +164,7 @@ fn clean_with_yes_moves_items_to_trash() {
 #[test]
 fn clean_permanent_deletes_without_trash() {
     let sandbox = Sandbox::new();
-    sandbox.write("Library/Caches/com.example.app/blob", 40_000);
+    sandbox.write("Library/Caches/com.example.app/Cache.db", 40_000);
 
     let output = sandbox.run(&["clean", "--yes", "--permanent"]);
     assert!(output.status.success(), "{}", stderr(&output));
@@ -301,7 +312,7 @@ fn explicit_config_file_is_loaded() {
 #[test]
 fn config_permanent_mode_is_respected() {
     let sandbox = Sandbox::new();
-    sandbox.write("Library/Caches/com.example.app/blob", 40_000);
+    sandbox.write("Library/Caches/com.example.app/Cache.db", 40_000);
     let config = sandbox.home.join("nereus.toml");
     fs::write(&config, "[safety]\nremoval = \"permanent\"\n").expect("write config");
 
