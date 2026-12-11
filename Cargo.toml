@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+# Minimum supported Rust version, set by the newest dependency (sysinfo 0.40
+# needs 1.95). NEREUS ships as a prebuilt binary, so tracking current
+# dependency releases matters more than supporting old compilers.
+# CI verifies this in the `msrv` job.
+rust-version = "1.95"
+license = "MIT"
+authors = ["NEREUS contributors"]
+repository = "https://github.com/SaipulImdn/nereus"
+keywords = ["macos", "cli", "cleanup", "disk", "developer-tools"]
+categories = ["command-line-utilities", "development-tools"]
+
+[workspace.dependencies]
+# Internal crates
+nereus-core = { path = "crates/nereus-core", version = "1.0.0" }
+nereus-platform = { path = "crates/nereus-platform", version = "1.0.0" }
+nereus-monitor = { path = "crates/nereus-monitor", version = "1.0.0" }
+nereus-cleaner = { path = "crates/nereus-cleaner", version = "1.0.0" }
+nereus-analyzer = { path = "crates/nereus-analyzer", version = "1.0.0" }
+nereus-uninstaller = { path = "crates/nereus-uninstaller", version = "1.0.0" }
+nereus-developer = { path = "crates/nereus-developer", version = "1.0.0" }
+nereus-optimizer = { path = "crates/nereus-optimizer", version = "1.0.0" }
+
+# External crates. Versions were resolved with `cargo add` against crates.io.
+anyhow = "1.0.105"
+plist = "1.10.5"
+ratatui = "0.30.2"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+tempfile = "3.27.0"
+clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# Production code must not panic on recoverable conditions. Tests are exempt
+# through `clippy.toml`.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

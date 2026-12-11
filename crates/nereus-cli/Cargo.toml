@@ -1,0 +1,37 @@
+[package]
+name = "nereus-cli"
+description = "NEREUS — Explore. Inspect. Optimize. A macOS system and developer toolkit."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+
+[[bin]]
+name = "nereus"
+path = "src/main.rs"
+
+[dependencies]
+nereus-core.workspace = true
+nereus-platform.workspace = true
+nereus-monitor.workspace = true
+nereus-cleaner.workspace = true
+nereus-analyzer.workspace = true
+nereus-uninstaller.workspace = true
+nereus-developer.workspace = true
+nereus-optimizer.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+ratatui.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

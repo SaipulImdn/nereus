@@ -1,0 +1,7 @@
+# Local development and CI use the latest stable Rust. The minimum supported
+# version (MSRV) is `rust-version` in Cargo.toml and is checked separately in CI.
+[toolchain]
+channel = "stable"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-apple-darwin", "aarch64-apple-darwin"]

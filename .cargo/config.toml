@@ -1,0 +1,6 @@
+# Settings shared by local builds and CI.
+
+[env]
+# NEREUS supports macOS 12 (Monterey) and later. Setting the deployment target
+# here, rather than only in CI, keeps local and release binaries identical.
+MACOSX_DEPLOYMENT_TARGET = "12.0"

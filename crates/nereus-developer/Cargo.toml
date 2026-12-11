@@ -1,0 +1,21 @@
+[package]
+name = "nereus-developer"
+description = "Developer environment cleanup for NEREUS: Rust, Node.js, Go, Xcode, Docker and Homebrew."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+nereus-core.workspace = true
+nereus-platform.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/SaipulImdn/nereus/security/advisories/new
+    about: Please report security and data-loss issues privately.

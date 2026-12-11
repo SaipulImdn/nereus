@@ -1,0 +1,35 @@
+# NEREUS example configuration.
+#
+# Copy to ~/.config/nereus/config.toml (or $XDG_CONFIG_HOME/nereus/config.toml)
+# and adjust. Every key is optional; the values below are the defaults.
+# Unknown keys are rejected so that typos are reported instead of ignored.
+
+[log]
+# Minimum level of diagnostic messages written to stderr.
+# One of: "error", "warn", "info", "debug", "trace".
+# The -v / -q command-line flags take precedence over this value.
+level = "warn"
+
+[safety]
+# How files are removed by clean, uninstall and dev commands.
+#   "trash"     move to ~/.Trash, so removal can be undone (recommended)
+#   "permanent" delete immediately; cannot be undone
+# The --permanent flag overrides this for a single run.
+removal = "trash"
+
+[clean]
+# Entry names in ~/Library/Caches or ~/Library/Logs that are never removed.
+# Example: exclude = ["com.example.App", "Google"]
+exclude = []
+
+[analyze]
+# How many entries and large files `nereus analyze` lists.
+top = 15
+
+[dev]
+# Directories searched for Rust projects by `nereus dev rust`.
+# A leading ~/ means your home directory. Empty means your home directory.
+# Example: project_roots = ["~/code", "~/work"]
+project_roots = []
+# How many directory levels below each root are searched.
+max_depth = 6

@@ -1,0 +1,136 @@
+name: Release
+
+# Manual only. Nothing is published automatically: by default this workflow
+# builds and checksums the binaries as workflow artifacts. A maintainer can
+# opt in to creating a *draft* GitHub Release, which must then be reviewed and
+# published by hand. See docs/RELEASING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (must match Cargo.toml)"
+        required: true
+        type: string
+      create-draft-release:
+        description: "Create a draft GitHub Release with the artifacts"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate:
+    name: Validate version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check input matches Cargo.toml
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$INPUT_VERSION' is not a semantic version"; exit 1
+          fi
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "$cargo_version" != "$INPUT_VERSION" ]; then
+            echo "::error::Cargo.toml version is $cargo_version, input is $INPUT_VERSION"; exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: validate
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          name="nereus-v${VERSION}-${TARGET}"
+          mkdir -p "dist/${name}"
+          cp "target/${TARGET}/release/nereus" LICENSE README.md "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nereus-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  assemble:
+    name: Checksums and Homebrew formula
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify checksums and write SHA256SUMS
+        working-directory: dist
+        run: |
+          shasum -a 256 -c ./*.sha256
+          cat ./*.sha256 > SHA256SUMS
+          cat SHA256SUMS
+      - name: Render Homebrew formula
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sha() { awk '{print $1}' "dist/nereus-v${VERSION}-$1.tar.gz.sha256"; }
+          scripts/homebrew-formula.sh "$VERSION" "$(sha x86_64-apple-darwin)" "$(sha aarch64-apple-darwin)" > dist/nereus.rb
+          cat dist/nereus.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nereus-release
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/nereus.rb
+          if-no-files-found: error
+
+  draft-release:
+    name: Create draft GitHub Release
+    if: inputs.create-draft-release
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nereus-release
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v${VERSION}" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "NEREUS v${VERSION}" \
+            --notes "Draft created by the release workflow. Copy the notes from CHANGELOG.md before publishing." \
+            dist/*.tar.gz dist/SHA256SUMS
