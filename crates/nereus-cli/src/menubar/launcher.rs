@@ -68,7 +68,12 @@ pub(crate) fn login_plist(program: &Path) -> plist::Value {
         ]),
     );
     dict.insert("RunAtLoad".into(), true.into());
-    dict.insert("KeepAlive".into(), false.into());
+    // Restart after a crash, but not after Quit (which exits successfully).
+    let mut keep_alive = plist::Dictionary::new();
+    keep_alive.insert("SuccessfulExit".into(), false.into());
+    dict.insert("KeepAlive".into(), plist::Value::Dictionary(keep_alive));
+    // Wait at least this many seconds between restarts.
+    dict.insert("ThrottleInterval".into(), 30.into());
     dict.insert("ProcessType".into(), "Interactive".into());
     dict.insert("LimitLoadToSessionType".into(), "Aqua".into());
     plist::Value::Dictionary(dict)
@@ -98,6 +103,21 @@ mod tests {
             .unwrap();
         assert_eq!(args[1].as_string(), Some("menubar"));
         assert_eq!(args[2].as_string(), Some("--foreground"));
+        assert_eq!(
+            dict.get("RunAtLoad").and_then(plist::Value::as_boolean),
+            Some(true)
+        );
+        let keep_alive = dict
+            .get("KeepAlive")
+            .and_then(plist::Value::as_dictionary)
+            .unwrap();
+        assert_eq!(
+            keep_alive
+                .get("SuccessfulExit")
+                .and_then(plist::Value::as_boolean),
+            Some(false),
+            "Quit must not trigger a restart"
+        );
 
         set_login_item(&dirs, false).unwrap();
         assert!(!login_item_enabled(&dirs));

@@ -138,7 +138,10 @@ such as Spotify's cache is never removed from the menu bar.
 
 **Launch at Login** installs a login item
 (`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`) that
-points at the `nereus` you are running; toggle it off and on again after
+starts NEREUS whenever you log in, including after a restart or shutdown.
+If NEREUS crashes, launchd starts it again; choosing **Quit NEREUS** stops it
+until the next login. The login item points at the `nereus` you are running;
+toggle it off and on again after
 moving or reinstalling NEREUS. macOS may show a "background item added"
 notification the first time.
 

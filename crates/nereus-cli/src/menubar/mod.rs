@@ -23,7 +23,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, bail};
+use anyhow::Context as _;
 use nereus_cleaner::Category;
 use nereus_core::{Plan, RemovalMode, format_bytes};
 use nereus_monitor::{Monitor, ProcessOrder, Snapshot};
@@ -59,7 +59,11 @@ pub(crate) fn run(ctx: &Context, foreground: bool) -> anyhow::Result<()> {
     if !foreground {
         return spawn_detached();
     }
-    let _lock = single_instance_lock(&ctx.dirs)?;
+    let Some(_lock) = single_instance_lock(&ctx.dirs)? else {
+        // Already running: a success, so launchd does not restart this copy.
+        eprintln!("The NEREUS menu bar is already running.");
+        return Ok(());
+    };
     event_loop(ctx)
 }
 
@@ -79,13 +83,14 @@ fn spawn_detached() -> anyhow::Result<()> {
 }
 
 /// Keeps a second copy from adding a second icon.
-fn single_instance_lock(dirs: &UserDirs) -> anyhow::Result<File> {
+/// Returns `None` when another copy already holds the lock.
+fn single_instance_lock(dirs: &UserDirs) -> anyhow::Result<Option<File>> {
     let dir = launcher::support_dir(dirs);
     fs::create_dir_all(&dir)?;
     let file = File::create(dir.join("menubar.lock"))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => bail!("the NEREUS menu bar is already running"),
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
 }
@@ -786,8 +791,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = UserDirs::new(tmp.path().to_path_buf()).unwrap();
         let first = single_instance_lock(&dirs).unwrap();
-        assert!(single_instance_lock(&dirs).is_err());
+        assert!(first.is_some());
+        assert!(single_instance_lock(&dirs).unwrap().is_none());
         drop(first);
-        assert!(single_instance_lock(&dirs).is_ok());
+        assert!(single_instance_lock(&dirs).unwrap().is_some());
     }
 }
