@@ -62,11 +62,12 @@ pub(crate) struct RemovalArgs {
 /// NEREUS commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Remove caches and logs that are safe to remove
+    /// Remove caches and logs that are provably safe to remove
     ///
-    /// By default only logs, updater leftovers, browser caches and app caches
-    /// are removed. Developer caches and media/offline content are kept unless
-    /// you add them with --include.
+    /// An entry is removed only when its contents prove it is a cache or a log
+    /// (for example Apple's Cache.db layout, a browser disk cache, the Go build
+    /// cache README, or only .log files). Developer caches are kept unless you
+    /// add --include developer. Unrecognized entries are never removed.
     Clean {
         /// Also remove these kept categories.
         #[arg(long, value_enum, value_name = "CATEGORY")]
@@ -151,9 +152,7 @@ pub(crate) enum Command {
 pub(crate) enum IncludeCategory {
     /// Build, package-manager and toolchain caches (go-build, pip, npm, ...).
     Developer,
-    /// Caches that may hold downloaded music, video or chat media.
-    Media,
-    /// Every category.
+    /// Every removable category (the same as `developer` today).
     All,
 }
 
@@ -233,7 +232,7 @@ mod tests {
             "--include",
             "developer",
             "--include",
-            "media",
+            "all",
         ])
         .unwrap();
         assert!(

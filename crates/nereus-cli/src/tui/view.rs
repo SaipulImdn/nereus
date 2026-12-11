@@ -275,7 +275,7 @@ fn render_cleanup(frame: &mut Frame<'_>, app: &App, area: Rect) {
             format_bytes(safe)
         )),
         Line::from(format!(
-            "{} kept by default (developer caches, media & offline content).",
+            "{} kept (developer caches; unrecognized entries are never removed).",
             format_bytes(kept)
         ))
         .dark_gray(),
@@ -286,10 +286,10 @@ fn render_cleanup(frame: &mut Frame<'_>, app: &App, area: Rect) {
     );
 
     let rows = scan.found.iter().skip(app.scroll).map(|found| {
-        let (mark, style) = if found.category.is_default() {
-            ("clean", Style::new())
-        } else {
-            ("keep", Style::new().dark_gray())
+        let (mark, style) = match found.category {
+            nereus_cleaner::Category::Unrecognized => ("keep", Style::new().dark_gray()),
+            nereus_cleaner::Category::Developer => ("opt-in", Style::new().dark_gray()),
+            _ => ("clean", Style::new()),
         };
         Row::new([
             Cell::from(mark),
@@ -377,6 +377,7 @@ mod tests {
         app.snapshot = Some(snapshot());
         let found = |name: &str, category: nereus_cleaner::Category| nereus_cleaner::Found {
             category,
+            evidence: "test",
             item: nereus_core::PlanItem {
                 path: format!("/Users/me/Library/Caches/{name}").into(),
                 size: 5_000_000,
@@ -386,7 +387,7 @@ mod tests {
         app.cleanup = Cleanup::Ready(nereus_cleaner::Scan {
             found: vec![
                 found("com.example", nereus_cleaner::Category::Apps),
-                found("go-build", nereus_cleaner::Category::Developer),
+                found("copilot", nereus_cleaner::Category::Unrecognized),
             ],
         });
 
