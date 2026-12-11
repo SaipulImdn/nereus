@@ -1,37 +1,52 @@
 //! The NEREUS menu bar item.
 //!
-//! `nereus menubar` puts an icon with the current CPU usage in the macOS menu
-//! bar. Its menu shows CPU, memory, disk and battery, how much space caches
-//! use, and shortcuts that open the dashboard or `nereus clean` in Terminal.
+//! `nereus menubar` puts a trident icon with the current CPU usage in the
+//! macOS menu bar. The menu shows CPU, memory, disk and battery, the busiest
+//! processes, the largest items in the home folder and how much space caches
+//! use. Everything happens natively; nothing opens Terminal.
 //!
-//! Like the dashboard it is read-only: it never removes anything itself.
+//! **Clean Caches…** keeps the same safety model as `nereus clean`: it scans,
+//! shows a native confirmation dialog listing what will be removed, and only
+//! then removes items through the guarded `Remover` (to the Trash unless the
+//! configuration says otherwise), finishing with a notification.
 
 mod icon;
 mod launcher;
+mod native;
 
 use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
-use nereus_core::format_bytes;
+use nereus_core::{Plan, RemovalMode, format_bytes};
 use nereus_monitor::{Monitor, ProcessOrder, Snapshot};
-use nereus_platform::UserDirs;
+use nereus_platform::{Remover, SafetyGuard, UserDirs};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+use crate::commands::execute;
 use crate::context::Context;
+use crate::ui;
 
 /// How often the figures in the menu are refreshed.
 const REFRESH: Duration = Duration::from_secs(2);
 /// How often reclaimable cache space is measured.
 const CLEANUP_SCAN: Duration = Duration::from_secs(15 * 60);
+/// How often the home folder is analyzed (a full walk, so less often).
+const HOME_ANALYSIS: Duration = Duration::from_secs(60 * 60);
+/// Rows in the "Top Processes" and "Largest in Home" submenus.
+const ROWS: usize = 8;
+/// Items listed by name in the clean confirmation dialog.
+const DIALOG_ITEMS: usize = 8;
 
 /// Starts the menu bar item.
 ///
@@ -76,33 +91,47 @@ fn single_instance_lock(dirs: &UserDirs) -> anyhow::Result<File> {
 enum UserEvent {
     Menu(MenuEvent),
     Reclaimable(u64),
+    Largest(Vec<(PathBuf, u64)>),
+    CleanFinished,
 }
 
-/// Menu items whose text changes.
+/// Menu items whose content changes.
 struct Items {
     cpu: MenuItem,
     memory: MenuItem,
     disk: MenuItem,
     battery: MenuItem,
+    processes: Submenu,
+    process_rows: Vec<MenuItem>,
+    largest: Submenu,
+    largest_rows: Vec<(MenuId, PathBuf)>,
     reclaimable: MenuItem,
     clean: MenuItem,
-    dashboard: MenuItem,
-    analyze: MenuItem,
     login: CheckMenuItem,
     quit: MenuItem,
 }
 
 fn build_menu(dirs: &UserDirs) -> anyhow::Result<(Menu, Items)> {
     let info = |text: &str| MenuItem::new(text, false, None);
+    let process_rows: Vec<MenuItem> = (0..ROWS).map(|_| info("…")).collect();
+    let processes = Submenu::new("Top Processes", true);
+    for row in &process_rows {
+        processes.append(row)?;
+    }
+    let largest = Submenu::new("Largest in Home", true);
+    largest.append(&info("Measuring…"))?;
+
     let items = Items {
         cpu: info("CPU …"),
         memory: info("Memory …"),
         disk: info("Disk …"),
         battery: info("Battery …"),
+        processes,
+        process_rows,
+        largest,
+        largest_rows: Vec::new(),
         reclaimable: info("Caches: measuring…"),
         clean: MenuItem::new("Clean Caches…", true, None),
-        dashboard: MenuItem::new("Open Dashboard", true, None),
-        analyze: MenuItem::new("Analyze Home Folder", true, None),
         login: CheckMenuItem::new(
             "Launch at Login",
             true,
@@ -121,10 +150,11 @@ fn build_menu(dirs: &UserDirs) -> anyhow::Result<(Menu, Items)> {
         &items.disk,
         &items.battery,
         &PredefinedMenuItem::separator(),
+        &items.processes,
+        &items.largest,
+        &PredefinedMenuItem::separator(),
         &items.reclaimable,
         &items.clean,
-        &items.dashboard,
-        &items.analyze,
         &PredefinedMenuItem::separator(),
         &items.login,
         &items.quit,
@@ -143,10 +173,16 @@ fn event_loop(ctx: &Context) -> anyhow::Result<()> {
             let _ = proxy.send_event(UserEvent::Menu(event));
         }
     })));
-    spawn_cleanup_scans(ctx, event_loop.create_proxy());
+    let cleaner = Cleaner {
+        dirs: ctx.dirs.clone(),
+        exclude: ctx.config.clean.exclude.clone(),
+        mode: ctx.config.safety.removal,
+    };
+    spawn_background_scans(&cleaner, event_loop.create_proxy());
+    let proxy = event_loop.create_proxy();
 
     let dirs = ctx.dirs.clone();
-    let (menu, items) = build_menu(&dirs)?;
+    let (menu, mut items) = build_menu(&dirs)?;
     let icon = Icon::from_rgba_with_scale(icon::trident_rgba(), icon::SIZE, icon::SIZE, 2.0)?;
     let mut monitor = Monitor::new()?;
     let mut tray: Option<TrayIcon> = None;
@@ -179,8 +215,15 @@ fn event_loop(ctx: &Context) -> anyhow::Result<()> {
                     .reclaimable
                     .set_text(format!("Caches: {} reclaimable", format_bytes(bytes)));
             }
+            Event::UserEvent(UserEvent::Largest(entries)) => {
+                set_largest(&mut items, &dirs, entries);
+            }
+            Event::UserEvent(UserEvent::CleanFinished) => {
+                items.clean.set_text("Clean Caches…");
+                items.clean.set_enabled(true);
+            }
             Event::UserEvent(UserEvent::Menu(event))
-                if handle_menu(&event, &items, &dirs) == Action::Quit =>
+                if handle_menu(&event, &items, &cleaner, &proxy) == Action::Quit =>
             {
                 tray = None;
                 *control_flow = ControlFlow::Exit;
@@ -200,22 +243,30 @@ enum Action {
     Quit,
 }
 
-fn handle_menu(event: &MenuEvent, items: &Items, dirs: &UserDirs) -> Action {
+fn handle_menu(
+    event: &MenuEvent,
+    items: &Items,
+    cleaner: &Cleaner,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> Action {
     let id = &event.id;
     let result = if id == items.clean.id() {
-        launcher::open_in_terminal(dirs, "clean", &["clean"])
-    } else if id == items.dashboard.id() {
-        launcher::open_in_terminal(dirs, "dashboard", &[])
-    } else if id == items.analyze.id() {
-        launcher::open_in_terminal(dirs, "analyze", &["analyze"])
+        items.clean.set_text("Cleaning…");
+        items.clean.set_enabled(false);
+        cleaner.spawn_clean(proxy.clone());
+        Ok(())
     } else if id == items.login.id() {
         let wanted = items.login.is_checked();
-        let result = launcher::set_login_item(dirs, wanted);
+        let result = launcher::set_login_item(&cleaner.dirs, wanted);
         // Keep the check mark truthful if the change failed.
-        items.login.set_checked(launcher::login_item_enabled(dirs));
+        items
+            .login
+            .set_checked(launcher::login_item_enabled(&cleaner.dirs));
         result
     } else if id == items.quit.id() {
         return Action::Quit;
+    } else if let Some((_, path)) = items.largest_rows.iter().find(|(row, _)| row == id) {
+        native::reveal_in_finder(path)
     } else {
         Ok(())
     };
@@ -227,27 +278,185 @@ fn handle_menu(event: &MenuEvent, items: &Items, dirs: &UserDirs) -> Action {
 
 fn refresh(monitor: &mut Monitor, items: &Items, tray: Option<&TrayIcon>) {
     monitor.refresh();
-    let lines = StatusLines::from(&monitor.snapshot(0, ProcessOrder::Cpu));
+    let snapshot = monitor.snapshot(ROWS, ProcessOrder::Cpu);
+    let lines = StatusLines::from(&snapshot);
     items.cpu.set_text(&lines.cpu);
     items.memory.set_text(&lines.memory);
     items.disk.set_text(&lines.disk);
     items.battery.set_text(&lines.battery);
+    for (row, process) in items.process_rows.iter().zip(&snapshot.processes) {
+        row.set_text(format!(
+            "{:>5.1}%   {}   {}",
+            process.cpu,
+            format_bytes(process.memory),
+            process.name
+        ));
+    }
     if let Some(tray) = tray {
         tray.set_title(Some(&lines.title));
     }
 }
 
-/// Measures reclaimable cache space now and then on a background thread.
-fn spawn_cleanup_scans(ctx: &Context, proxy: EventLoopProxy<UserEvent>) {
-    let dirs = ctx.dirs.clone();
-    let exclude = ctx.config.clean.exclude.clone();
+/// Replaces the "Largest in Home" rows. Clicking a row reveals it in Finder.
+fn set_largest(items: &mut Items, dirs: &UserDirs, entries: Vec<(PathBuf, u64)>) {
+    while items.largest.remove_at(0).is_some() {}
+    items.largest_rows.clear();
+    for (path, size) in entries {
+        let row = MenuItem::new(
+            format!("{}   {}", format_bytes(size), ui::tilde(&path, dirs.home())),
+            true,
+            None,
+        );
+        if items.largest.append(&row).is_ok() {
+            items.largest_rows.push((row.id().clone(), path));
+        }
+    }
+    if items.largest_rows.is_empty() {
+        let _ = items
+            .largest
+            .append(&MenuItem::new("Nothing found", false, None));
+    }
+}
+
+/// Everything the background clean needs, cheap to clone into a thread.
+#[derive(Clone)]
+struct Cleaner {
+    dirs: UserDirs,
+    exclude: Vec<String>,
+    mode: RemovalMode,
+}
+
+impl Cleaner {
+    /// Scan, confirm with a native dialog, remove, notify, all off the main thread.
+    fn spawn_clean(&self, proxy: EventLoopProxy<UserEvent>) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            this.clean();
+            let remaining = nereus_cleaner::scan(&this.dirs, &this.exclude).total_size();
+            let _ = proxy.send_event(UserEvent::Reclaimable(remaining));
+            let _ = proxy.send_event(UserEvent::CleanFinished);
+        });
+    }
+
+    fn clean(&self) {
+        let home = self.dirs.home();
+        let plan = nereus_cleaner::scan(&self.dirs, &self.exclude);
+        if plan.is_empty() {
+            let _ = native::notify(
+                "NEREUS",
+                "Nothing to clean: caches and logs are already empty.",
+            );
+            return;
+        }
+        let button = match self.mode {
+            RemovalMode::Trash => "Move to Trash",
+            RemovalMode::Permanent => "Delete Permanently",
+        };
+        let message = clean_summary(&plan, home, self.mode);
+        match native::confirm("NEREUS — Clean Caches", &message, button) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::error!(%error, "could not show the confirmation dialog");
+                return;
+            }
+        }
+
+        let guard = SafetyGuard::macos(home, nereus_cleaner::allowed_roots(&self.dirs));
+        let remover = Remover::new(guard, self.mode, self.dirs.trash());
+        let mut log = Vec::new();
+        let summary = match execute::remove_all(&remover, &plan, home, &mut log) {
+            Ok(summary) => summary,
+            Err(error) => {
+                tracing::error!(%error, "cleanup failed");
+                return;
+            }
+        };
+        let _ = native::notify("NEREUS", &result_message(&summary, self.mode));
+    }
+}
+
+/// The text of the clean confirmation dialog.
+fn clean_summary(plan: &Plan, home: &Path, mode: RemovalMode) -> String {
+    let mut items: Vec<_> = plan.items.iter().collect();
+    items.sort_by_key(|item| std::cmp::Reverse(item.size));
+    let mut text = format!(
+        "{} item(s), {} in total, will be {}.\n\nLargest:\n",
+        plan.len(),
+        format_bytes(plan.total_size()),
+        ui::removal_phrase(mode)
+    );
+    for item in items.iter().take(DIALOG_ITEMS) {
+        text.push_str(&format!(
+            "• {}  ({})\n",
+            ui::tilde(&item.path, home),
+            format_bytes(item.size)
+        ));
+    }
+    let rest = plan.len().saturating_sub(DIALOG_ITEMS);
+    if rest > 0 {
+        text.push_str(&format!("…and {rest} more.\n"));
+    }
+    text.push_str("\nApplications recreate their caches when they need them. Run `nereus clean --dry-run` in a terminal to see the full list.");
+    text
+}
+
+/// The text of the notification after cleaning.
+fn result_message(summary: &execute::Summary, mode: RemovalMode) -> String {
+    let verb = match mode {
+        RemovalMode::Trash => "Moved to the Trash",
+        RemovalMode::Permanent => "Deleted",
+    };
+    let mut text = format!(
+        "{verb}: {} item(s), {}.",
+        summary.removed,
+        format_bytes(summary.bytes)
+    );
+    if summary.failed > 0 {
+        text.push_str(&format!(
+            " {} item(s) could not be removed.",
+            summary.failed
+        ));
+    }
+    if mode == RemovalMode::Trash && summary.removed > 0 {
+        text.push_str(" Empty the Trash to free the space.");
+    }
+    text
+}
+
+/// Measures reclaimable cache space and the largest home items periodically.
+fn spawn_background_scans(cleaner: &Cleaner, proxy: EventLoopProxy<UserEvent>) {
+    let caches = cleaner.clone();
+    let caches_proxy = proxy.clone();
     std::thread::spawn(move || {
         loop {
-            let bytes = nereus_cleaner::scan(&dirs, &exclude).total_size();
-            if proxy.send_event(UserEvent::Reclaimable(bytes)).is_err() {
+            let bytes = nereus_cleaner::scan(&caches.dirs, &caches.exclude).total_size();
+            if caches_proxy
+                .send_event(UserEvent::Reclaimable(bytes))
+                .is_err()
+            {
                 return;
             }
             std::thread::sleep(CLEANUP_SCAN);
+        }
+    });
+    let home = cleaner.dirs.home().to_path_buf();
+    std::thread::spawn(move || {
+        loop {
+            let entries = nereus_analyzer::analyze(&home, ROWS)
+                .map(|report| {
+                    report
+                        .entries
+                        .into_iter()
+                        .take(ROWS)
+                        .map(|e| (e.path, e.size))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if proxy.send_event(UserEvent::Largest(entries)).is_err() {
+                return;
+            }
+            std::thread::sleep(HOME_ANALYSIS);
         }
     });
 }
@@ -374,6 +583,50 @@ mod tests {
         let lines = StatusLines::from(&s);
         assert_eq!(lines.battery, "Battery: none");
         assert_eq!(lines.disk, "Disk: unknown");
+    }
+
+    fn plan() -> Plan {
+        let mut plan = Plan::new();
+        for i in 0..10u64 {
+            plan.push(
+                PathBuf::from(format!("/Users/me/Library/Caches/app{i}")),
+                (i + 1) * 1_000_000,
+                "User caches",
+            );
+        }
+        plan
+    }
+
+    #[test]
+    fn dialog_lists_largest_items_and_destination() {
+        let text = clean_summary(&plan(), Path::new("/Users/me"), RemovalMode::Trash);
+        assert!(
+            text.starts_with("10 item(s), 55.0 MB in total, will be moved to the Trash."),
+            "{text}"
+        );
+        assert!(
+            text.contains("• ~/Library/Caches/app9  (10.0 MB)"),
+            "{text}"
+        );
+        assert!(text.contains("…and 2 more."), "{text}");
+        assert!(!text.contains("app0 "), "smallest items are summarized");
+
+        let permanent = clean_summary(&plan(), Path::new("/Users/me"), RemovalMode::Permanent);
+        assert!(permanent.contains("deleted permanently (this cannot be undone)"));
+    }
+
+    #[test]
+    fn notification_reports_outcome() {
+        let summary = execute::Summary {
+            removed: 3,
+            bytes: 3_000_000,
+            failed: 1,
+        };
+        let text = result_message(&summary, RemovalMode::Trash);
+        assert_eq!(
+            text,
+            "Moved to the Trash: 3 item(s), 3.0 MB. 1 item(s) could not be removed. Empty the Trash to free the space."
+        );
     }
 
     #[test]

@@ -1,14 +1,8 @@
-//! Opening NEREUS commands in Terminal, and the login item.
-//!
-//! The menu bar never removes files itself. Actions such as "Clean Caches…"
-//! open Terminal running the normal command, which shows the full plan and
-//! asks for confirmation.
+//! Locating the `nereus` executable and managing the login item.
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use nereus_platform::{UserDirs, tool};
 
@@ -31,48 +25,6 @@ pub(crate) fn nereus_executable() -> io::Result<PathBuf> {
 /// `~/Library/Application Support/nereus`
 pub(crate) fn support_dir(dirs: &UserDirs) -> PathBuf {
     dirs.library().join("Application Support/nereus")
-}
-
-/// Opens a new Terminal window running `nereus <args>`.
-///
-/// A small `.command` script is written to NEREUS's support folder and opened
-/// with Terminal. Only fixed arguments are used and the executable path is
-/// shell-quoted, so nothing from outside can be injected into the script.
-pub(crate) fn open_in_terminal(dirs: &UserDirs, name: &str, args: &[&str]) -> io::Result<()> {
-    let dir = support_dir(dirs);
-    fs::create_dir_all(&dir)?;
-    let script = dir.join(format!("{name}.command"));
-    fs::write(&script, command_script(&nereus_executable()?, args))?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
-    Command::new("/usr/bin/open")
-        .args(["-a", "Terminal"])
-        .arg(&script)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .and_then(|status| {
-            if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other("`open -a Terminal` failed"))
-            }
-        })
-}
-
-/// The contents of a `.command` script that runs `program args...`.
-pub(crate) fn command_script(program: &Path, args: &[&str]) -> String {
-    let mut line = format!("exec {}", shell_quote(&program.to_string_lossy()));
-    for arg in args {
-        line.push(' ');
-        line.push_str(&shell_quote(arg));
-    }
-    format!("#!/bin/sh\n# Opened by the NEREUS menu bar.\nclear\n{line}\n")
-}
-
-/// Quotes `text` for POSIX `sh` using single quotes.
-pub(crate) fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// Path of the login item's launchd property list.
@@ -125,36 +77,6 @@ pub(crate) fn login_plist(program: &Path) -> plist::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn quotes_for_sh() {
-        assert_eq!(shell_quote("plain"), "'plain'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
-        assert_eq!(shell_quote("$(rm -rf ~); `x`"), "'$(rm -rf ~); `x`'");
-    }
-
-    #[test]
-    fn script_runs_the_program_with_quoted_arguments() {
-        let script = command_script(Path::new("/opt/My Apps/nereus"), &["clean"]);
-        assert!(script.starts_with("#!/bin/sh\n"));
-        assert!(
-            script.contains("exec '/opt/My Apps/nereus' 'clean'\n"),
-            "{script}"
-        );
-    }
-
-    #[test]
-    fn script_is_valid_sh() {
-        let script = command_script(Path::new("/bin/echo"), &["it's", "$HOME"]);
-        let out = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&script)
-            .output()
-            .unwrap();
-        // `clear` prints terminal escape codes first; the echo output comes last.
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.ends_with("it's $HOME\n"), "{stdout:?}");
-    }
 
     #[test]
     fn login_item_round_trip() {

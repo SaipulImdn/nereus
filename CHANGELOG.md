@@ -16,9 +16,11 @@ First feature-complete version, covering roadmap phases 0 to 7.
 - **Dashboard** (`nereus`, `nereus monitor`): interactive terminal UI with
   Overview, Processes, Disks and a read-only Cleanup preview.
 - **Menu bar** (`nereus menubar`): live CPU usage next to a trident icon; a
-  menu with CPU, memory, disk, battery and reclaimable cache space; shortcuts
-  that open the dashboard, `nereus clean` or `nereus analyze` in Terminal;
-  optional Launch at Login.
+  menu with CPU, memory, disk, battery, top processes, the largest items in
+  the home folder (revealed in Finder on click) and reclaimable cache space.
+  **Clean Caches…** confirms with a native dialog, removes through the same
+  guarded remover as `nereus clean` and reports with a notification; nothing
+  opens Terminal. Optional Launch at Login.
 - **`nereus status`**: CPU, memory, swap, battery, disks and top processes.
 - **`nereus clean`**: removes entries in `~/Library/Caches` and
   `~/Library/Logs`, skipping macOS system services and configured exclusions.

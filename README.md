@@ -37,7 +37,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 |---|---|
 | `nereus` | Interactive dashboard: overview, processes, disks and a cleanup preview |
 | `nereus monitor` | The dashboard, live |
-| `nereus menubar` | NEREUS in the macOS menu bar: CPU usage next to the icon; CPU, memory, disk, battery and reclaimable cache space in the menu |
+| `nereus menubar` | NEREUS in the macOS menu bar: live CPU, memory, disk, battery, top processes, largest home items, and one-click cache cleanup with a native confirmation |
 | `nereus status` | One-shot overview: CPU, memory, battery, disks and top processes |
 | `nereus clean` | Remove user caches (`~/Library/Caches`) and logs (`~/Library/Logs`) |
 | `nereus analyze [PATH]` | Largest folders and files below a directory |
@@ -114,13 +114,19 @@ nereus menubar                      # adds the icon and returns; closing the ter
 nereus menubar --disable-login      # stop starting it at login
 ```
 
-The menu shows live CPU, memory, disk and battery figures and how much space
-caches use. **Clean Caches…**, **Open Dashboard** and **Analyze Home Folder**
-open Terminal running the matching command, so cleanup still shows its full
-list and asks for confirmation: the menu bar itself never removes anything.
+The menu shows live CPU, memory, disk and battery figures, the busiest
+processes, the largest items in your home folder (click one to reveal it in
+Finder) and how much space caches use. Nothing opens Terminal.
+
+**Clean Caches…** works like `nereus clean`: it shows a native confirmation
+dialog with the total and the largest items, removes them only after you
+confirm (to the Trash by default), and reports the result in a notification.
+
 **Launch at Login** installs a login item
-(`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`); macOS may
-show a "background item added" notification the first time.
+(`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`) that
+points at the `nereus` you are running; toggle it off and on again after
+moving or reinstalling NEREUS. macOS may show a "background item added"
+notification the first time.
 
 ### Exit codes
 

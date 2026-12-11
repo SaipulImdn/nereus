@@ -5,7 +5,7 @@ mod analyze;
 mod clean;
 mod dev;
 mod doctor;
-mod execute;
+pub(crate) mod execute;
 mod optimize;
 mod status;
 mod uninstall;

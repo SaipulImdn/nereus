@@ -128,14 +128,17 @@ with ratatui's `TestBackend`.
 
 `nereus menubar` (module `menubar` in `nereus-cli`) shows a status item using
 `tray-icon` on a `tao` event loop with the *accessory* activation policy, so
-there is no Dock icon. It refreshes its figures every two seconds and measures
-reclaimable cache space every fifteen minutes on a background thread. A lock
+there is no Dock icon. It refreshes its figures every two seconds, measures
+reclaimable cache space every fifteen minutes and analyzes the home folder
+every hour on background threads. A lock
 file in `~/Library/Application Support/nereus` keeps a single instance.
 
-It is read-only like the dashboard. Its actions write a small `.command`
-script (fixed arguments, shell-quoted program path) and open it with
-Terminal, so `nereus clean` still previews and asks before removing. The
-optional login item is a user LaunchAgent that runs
+Nothing in the menu bar opens Terminal. **Clean Caches…** runs on a
+background thread: it scans, asks with a native dialog (`osascript display
+dialog`, with all text passed as script arguments so file names cannot inject
+AppleScript), removes through the same guarded `Remover` as `nereus clean`,
+and posts a notification. "Largest in Home" rows reveal items in Finder with
+`open -R`. The optional login item is a user LaunchAgent that runs
 `nereus menubar --foreground`.
 
 ## Concurrency
