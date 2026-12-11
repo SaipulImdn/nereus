@@ -37,8 +37,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 |---|---|
 | `nereus` | Interactive dashboard: overview, processes, disks and a cleanup preview |
 | `nereus monitor` | The dashboard, live |
-| `nereus status` | One-shot overview: CPU, memory, battery, disks and top processes |
-| `nereus clean` | Remove user caches (`~/Library/Caches`) and logs (`~/Library/Logs`) |
+| `nereus menubar` | NEREUS in the macOS menu bar: live CPU, memory, disk, battery, temperature, top processes, largest home items, and cache cleanup with a native confirmation |
+| `nereus status` | One-shot overview: CPU, memory, temperature, battery, disks and top processes |
+| `nereus clean` | Remove caches (`~/Library/Caches`) and logs (`~/Library/Logs`) that are safe to remove; developer and media caches only with `--include` |
 | `nereus analyze [PATH]` | Largest folders and files below a directory |
 | `nereus uninstall [APP]` | List applications, or remove one together with its files in `~/Library` |
 | `nereus dev rust` | Remove Rust `target` directories (only real Cargo build output) |
@@ -51,9 +52,20 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 | `nereus optimize` | Maintenance: reset Quick Look cache, re-register apps with Launch Services; shows DNS flush commands to run yourself |
 | `nereus doctor` | Check macOS version, disk space, installed tools and permissions |
 
-What `nereus clean` never touches: caches of macOS itself (`com.apple.*` and
-other system services), empty entries, and anything you list in
-`[clean] exclude`.
+`nereus clean` sorts everything it finds by how safe it is to remove:
+
+| Category | Removed by default | Example | What removing it means |
+|---|---|---|---|
+| Logs & crash reports | yes | `~/Library/Logs/DiagnosticReports` | Only used for troubleshooting |
+| Updater leftovers | yes | `*.ShipIt`, `*.installer`, autoupdate | Updates that were already applied |
+| Browser caches | yes | Firefox, Chrome | Websites load a little slower the first time |
+| App caches | yes | other applications | Applications recreate them when needed |
+| Developer caches | no: `--include developer` | `go-build`, `gopls`, `pip`, `typescript` | Safe, but the next build or install is slower |
+| Media & offline content | no: `--include media` | Spotify, Slack, Discord, WhatsApp | May contain downloaded music, video or chat media |
+
+`nereus clean --dry-run` shows every item by category and what was kept.
+It never touches caches of macOS itself (`com.apple.*` and other system
+services), empty entries, or anything you list in `[clean] exclude`.
 
 ## Screenshots
 
@@ -105,6 +117,30 @@ nereus doctor
 
 Global options: `--config <PATH>`, `-v` / `-vv` / `-vvv` for more logging,
 `-q` for errors only. Removal options: `--dry-run`, `-y/--yes`, `--permanent`.
+
+### Menu bar
+
+```sh
+nereus menubar                      # adds the icon and returns; closing the terminal keeps it
+nereus menubar --disable-login      # stop starting it at login
+```
+
+The menu shows live CPU, memory, disk, battery and temperature figures, the busiest
+processes, the largest items in your home folder (click one to reveal it in
+Finder) and how much space caches use. Nothing opens Terminal.
+
+**Clean Safe Caches…** removes the default categories of `nereus clean`
+(logs, updater leftovers, browser and app caches). **Clean Developer
+Caches…** is separate. Both show a native confirmation dialog with totals per
+category and the largest items, remove only after you confirm (to the Trash by
+default), and report the result in a notification. Media and offline content
+such as Spotify's cache is never removed from the menu bar.
+
+**Launch at Login** installs a login item
+(`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`) that
+points at the `nereus` you are running; toggle it off and on again after
+moving or reinstalling NEREUS. macOS may show a "background item added"
+notification the first time.
 
 ### Exit codes
 

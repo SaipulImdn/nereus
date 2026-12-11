@@ -70,7 +70,7 @@ fn event_loop(
 }
 
 /// Scans caches on a background thread so the dashboard stays responsive.
-fn spawn_scan(ctx: &Context) -> mpsc::Receiver<nereus_core::Plan> {
+fn spawn_scan(ctx: &Context) -> mpsc::Receiver<nereus_cleaner::Scan> {
     let (tx, rx) = mpsc::channel();
     let dirs = ctx.dirs.clone();
     let exclude = ctx.config.clean.exclude.clone();

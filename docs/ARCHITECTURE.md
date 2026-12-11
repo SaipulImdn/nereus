@@ -21,11 +21,11 @@ the code: if they disagree, that is a bug.
 
 ```text
 crates/
-├── nereus-cli/          binary `nereus`: arguments, config, logging, commands, dashboard
+├── nereus-cli/          binary `nereus`: arguments, config, logging, commands, dashboard, menu bar
 ├── nereus-core/         config, removal plans, byte formatting, par_map
 ├── nereus-platform/     safety guard, remover, disk usage, user dirs, tools, battery
 ├── nereus-monitor/      CPU, memory, disks, processes (sysinfo) + battery
-├── nereus-cleaner/      discovery of user caches and logs
+├── nereus-cleaner/      discovery and safety classification of caches and logs
 ├── nereus-analyzer/     directory sizes and largest files
 ├── nereus-uninstaller/  application and related-file discovery
 ├── nereus-developer/    Rust, Node.js, Go, Xcode paths; Docker and Homebrew actions
@@ -55,7 +55,8 @@ Rules:
 - Feature crates depend on `nereus-core` and `nereus-platform` only. They
   never depend on each other, on the CLI or on terminal libraries.
   (`nereus-optimizer` is pure data and depends on nothing.)
-- Only `nereus-cli` depends on `clap`, `ratatui` and `tracing-subscriber`.
+- Only `nereus-cli` depends on `clap`, `ratatui`, `tao`, `tray-icon` and
+  `tracing-subscriber`.
 - When a command needs two features (for example, `uninstall` refuses to
   remove a running application), the CLI combines them.
 
@@ -122,6 +123,24 @@ once per second, runs the cleanup scan on a background thread, and is
 **read-only**: it never removes anything. Its state (`tui::app`) is separate
 from rendering (`tui::view`), so key handling and every tab are unit-tested
 with ratatui's `TestBackend`.
+
+## The menu bar
+
+`nereus menubar` (module `menubar` in `nereus-cli`) shows a status item using
+`tray-icon` on a `tao` event loop with the *accessory* activation policy, so
+there is no Dock icon. It refreshes its figures every two seconds, measures
+reclaimable cache space every fifteen minutes and analyzes the home folder
+every hour on background threads. A lock
+file in `~/Library/Application Support/nereus` keeps a single instance.
+
+Nothing in the menu bar opens Terminal. **Clean Safe Caches…** and
+**Clean Developer Caches…** run on a
+background thread: it scans, asks with a native dialog (`osascript display
+dialog`, with all text passed as script arguments so file names cannot inject
+AppleScript), removes through the same guarded `Remover` as `nereus clean`,
+and posts a notification. "Largest in Home" rows reveal items in Finder with
+`open -R`. The optional login item is a user LaunchAgent that runs
+`nereus menubar --foreground`.
 
 ## Concurrency
 

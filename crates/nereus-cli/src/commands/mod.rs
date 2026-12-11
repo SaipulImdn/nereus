@@ -5,7 +5,7 @@ mod analyze;
 mod clean;
 mod dev;
 mod doctor;
-mod execute;
+pub(crate) mod execute;
 mod optimize;
 mod status;
 mod uninstall;
@@ -23,7 +23,7 @@ pub(crate) fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<ExitCode> {
     match command {
-        Command::Clean { removal } => clean::run(ctx, removal, out),
+        Command::Clean { include, removal } => clean::run(ctx, &include, removal, out),
         Command::Analyze { path, top } => analyze::run(ctx, path, top, out),
         Command::Monitor => {
             crate::tui::run(ctx, crate::tui::Tab::Overview).map(|()| ExitCode::SUCCESS)
@@ -38,5 +38,23 @@ pub(crate) fn run(
         } => optimize::run(&tasks, list, dry_run, yes, out),
         Command::Dev(dev) => dev::run(ctx, dev, out),
         Command::Doctor => doctor::run(ctx, out),
+        Command::Menubar {
+            disable_login: true,
+            ..
+        } => {
+            crate::menubar::disable_login(&ctx.dirs)?;
+            writeln!(out, "The menu bar will no longer start at login.")?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Menubar { foreground, .. } => {
+            crate::menubar::run(ctx, foreground)?;
+            if !foreground {
+                writeln!(
+                    out,
+                    "NEREUS is now in the menu bar. Use its menu to quit or to launch it at login."
+                )?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }

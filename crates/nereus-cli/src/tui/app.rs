@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use nereus_core::Plan;
+use nereus_cleaner::Scan;
 use nereus_monitor::{ProcessOrder, Snapshot};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -41,8 +41,8 @@ impl Tab {
 
 /// State of the cleanup preview.
 pub(crate) enum Cleanup {
-    Scanning(Receiver<Plan>),
-    Ready(Plan),
+    Scanning(Receiver<Scan>),
+    Ready(Scan),
     Failed,
 }
 
@@ -74,7 +74,7 @@ impl App {
     pub(crate) fn poll_cleanup(&mut self) {
         if let Cleanup::Scanning(rx) = &self.cleanup {
             match rx.try_recv() {
-                Ok(plan) => self.cleanup = Cleanup::Ready(plan),
+                Ok(scan) => self.cleanup = Cleanup::Ready(scan),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => self.cleanup = Cleanup::Failed,
             }

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use nereus_platform::system::{self, Battery};
-use sysinfo::{Disks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
+use sysinfo::{
+    Components, Disks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind,
+};
 
 /// How long to wait between the two CPU samples needed for a usage figure.
 pub const CPU_SAMPLE_INTERVAL: Duration = sysinfo::MINIMUM_CPU_UPDATE_INTERVAL;
@@ -78,6 +80,45 @@ pub struct ProcessStats {
     pub memory: u64,
 }
 
+/// Temperatures in degrees Celsius.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Temperatures {
+    /// Hottest CPU sensor, if the Mac reports one.
+    pub cpu: Option<f32>,
+    /// Battery temperature, if the Mac has a battery sensor.
+    pub battery: Option<f32>,
+    /// Every sensor with a reading, as (label, °C).
+    pub sensors: Vec<(String, f32)>,
+}
+
+impl Temperatures {
+    /// Builds a summary from raw (label, °C) readings.
+    ///
+    /// Intel Macs report SMC sensors such as "PECI CPU" and "CPU Proximity";
+    /// Apple silicon reports IOHID sensors such as "PMU tdie1" and
+    /// "pACC MTR Temp Sensor0". The CPU figure is the hottest of these.
+    pub fn from_readings(readings: Vec<(String, f32)>) -> Self {
+        let sensors: Vec<(String, f32)> = readings
+            .into_iter()
+            .filter(|(_, celsius)| celsius.is_finite() && *celsius > 0.0 && *celsius < 150.0)
+            .collect();
+        let hottest = |pred: &dyn Fn(&str) -> bool| {
+            sensors
+                .iter()
+                .filter(|(label, _)| pred(&label.to_lowercase()))
+                .map(|(_, c)| *c)
+                .reduce(f32::max)
+        };
+        Self {
+            cpu: hottest(&|l| {
+                l.contains("cpu") || l.contains("tdie") || l.contains("pacc") || l.contains("eacc")
+            }),
+            battery: hottest(&|l| l.contains("battery")),
+            sensors,
+        }
+    }
+}
+
 /// How to order the process list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProcessOrder {
@@ -111,6 +152,8 @@ pub struct Snapshot {
     pub processes: Vec<ProcessStats>,
     /// Battery, if the Mac has one.
     pub battery: Option<Battery>,
+    /// Temperature sensors.
+    pub temperatures: Temperatures,
 }
 
 /// The system information source could not be initialized.
@@ -122,6 +165,7 @@ pub struct MonitorError(#[source] sysinfo::Error);
 pub struct Monitor {
     system: System,
     disks: Disks,
+    components: Components,
     os_version: String,
     battery: Option<Battery>,
     battery_read_at: Option<Instant>,
@@ -132,9 +176,11 @@ impl Monitor {
     pub fn new() -> Result<Self, MonitorError> {
         let system = System::new_with_specifics(RefreshKind::nothing()).map_err(MonitorError)?;
         let disks = Disks::new().map_err(MonitorError)?;
+        let components = Components::new_with_refreshed_list().map_err(MonitorError)?;
         let mut monitor = Self {
             system,
             disks,
+            components,
             os_version: system::macos_version()
                 .or_else(|| System::os_version().ok())
                 .unwrap_or_else(|| "unknown".into()),
@@ -159,6 +205,7 @@ impl Monitor {
                 .with_exe(UpdateKind::OnlyIfNotSet),
         );
         self.disks.refresh(true);
+        self.components.refresh(false);
         if self
             .battery_read_at
             .is_none_or(|at| at.elapsed() >= BATTERY_REFRESH)
@@ -211,6 +258,12 @@ impl Monitor {
             process_count,
             processes,
             battery: self.battery.clone(),
+            temperatures: Temperatures::from_readings(
+                self.components
+                    .iter()
+                    .filter_map(|c| Some((c.label().to_owned(), c.temperature()?)))
+                    .collect(),
+            ),
         }
     }
 
@@ -310,6 +363,37 @@ mod tests {
         assert!(is_user_visible(Path::new("/Volumes/External")));
         assert!(!is_user_visible(Path::new("/System/Volumes/Data")));
         assert!(!is_user_visible(Path::new("/System/Volumes/VM")));
+    }
+
+    #[test]
+    fn summarizes_intel_and_apple_silicon_sensors() {
+        let intel = Temperatures::from_readings(vec![
+            ("PECI CPU".into(), 81.8),
+            ("CPU Proximity".into(), 57.0),
+            ("Battery".into(), 39.3),
+        ]);
+        assert_eq!(intel.cpu, Some(81.8));
+        assert_eq!(intel.battery, Some(39.3));
+
+        let apple = Temperatures::from_readings(vec![
+            ("PMU tdie1".into(), 48.0),
+            ("pACC MTR Temp Sensor2".into(), 52.5),
+            ("NAND CH0 temp".into(), 35.0),
+        ]);
+        assert_eq!(apple.cpu, Some(52.5));
+        assert_eq!(apple.battery, None);
+        assert_eq!(apple.sensors.len(), 3);
+    }
+
+    #[test]
+    fn ignores_implausible_readings() {
+        let t = Temperatures::from_readings(vec![
+            ("CPU".into(), f32::NAN),
+            ("CPU 2".into(), -1.0),
+            ("CPU 3".into(), 400.0),
+        ]);
+        assert_eq!(t.cpu, None);
+        assert!(t.sensors.is_empty());
     }
 
     #[test]

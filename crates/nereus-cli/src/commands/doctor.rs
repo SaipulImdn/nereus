@@ -105,6 +105,13 @@ fn collect(ctx: &Context) -> Vec<Check> {
                 };
                 add(level, "Startup disk space", detail);
             }
+            match s.temperatures.cpu {
+                Some(cpu) => {
+                    let level = if cpu >= 95.0 { Level::Warn } else { Level::Ok };
+                    add(level, "CPU temperature", format!("{cpu:.0}°C"));
+                }
+                None => add(Level::Info, "CPU temperature", "no sensor available".into()),
+            }
             let used = crate::ui::fraction(s.memory.used, s.memory.total);
             let level = if used > 0.95 { Level::Warn } else { Level::Ok };
             add(level, "Memory", format!("{:.0}% in use", used * 100.0));

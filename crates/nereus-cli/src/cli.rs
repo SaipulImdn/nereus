@@ -62,8 +62,16 @@ pub(crate) struct RemovalArgs {
 /// NEREUS commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Remove user caches and logs
+    /// Remove caches and logs that are safe to remove
+    ///
+    /// By default only logs, updater leftovers, browser caches and app caches
+    /// are removed. Developer caches and media/offline content are kept unless
+    /// you add them with --include.
     Clean {
+        /// Also remove these kept categories.
+        #[arg(long, value_enum, value_name = "CATEGORY")]
+        include: Vec<IncludeCategory>,
+
         #[command(flatten)]
         removal: RemovalArgs,
     },
@@ -125,6 +133,28 @@ pub(crate) enum Command {
 
     /// Check your system and NEREUS setup for problems
     Doctor,
+
+    /// Show NEREUS in the macOS menu bar
+    Menubar {
+        /// Stay attached to this terminal instead of running in the background.
+        #[arg(long)]
+        foreground: bool,
+
+        /// Stop starting the menu bar at login, then exit.
+        #[arg(long, conflicts_with = "foreground")]
+        disable_login: bool,
+    },
+}
+
+/// Categories that `nereus clean` keeps unless asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum IncludeCategory {
+    /// Build, package-manager and toolchain caches (go-build, pip, npm, ...).
+    Developer,
+    /// Caches that may hold downloaded music, video or chat media.
+    Media,
+    /// Every category.
+    All,
 }
 
 /// Developer toolkit commands (`nereus dev ...`).
@@ -193,9 +223,22 @@ mod tests {
                     dry_run: true,
                     yes: false,
                     permanent: false
-                }
+                },
+                ..
             })
         ));
+        let cli = Cli::try_parse_from([
+            "nereus",
+            "clean",
+            "--include",
+            "developer",
+            "--include",
+            "media",
+        ])
+        .unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::Clean { ref include, .. }) if include.len() == 2)
+        );
     }
 
     #[test]
@@ -234,6 +277,21 @@ mod tests {
     fn global_flags_work_after_subcommand() {
         let cli = Cli::try_parse_from(["nereus", "status", "-vv"]).unwrap();
         assert_eq!(cli.global.verbose, 2);
+    }
+
+    #[test]
+    fn parses_menubar_flags() {
+        let cli = Cli::try_parse_from(["nereus", "menubar", "--foreground"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Menubar {
+                foreground: true,
+                disable_login: false
+            })
+        ));
+        assert!(
+            Cli::try_parse_from(["nereus", "menubar", "--foreground", "--disable-login"]).is_err()
+        );
     }
 
     #[test]
