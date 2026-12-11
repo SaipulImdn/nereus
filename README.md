@@ -37,6 +37,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model) for details.
 |---|---|
 | `nereus` | Interactive dashboard: overview, processes, disks and a cleanup preview |
 | `nereus monitor` | The dashboard, live |
+| `nereus menubar` | NEREUS in the macOS menu bar: CPU usage next to the icon; CPU, memory, disk, battery and reclaimable cache space in the menu |
 | `nereus status` | One-shot overview: CPU, memory, battery, disks and top processes |
 | `nereus clean` | Remove user caches (`~/Library/Caches`) and logs (`~/Library/Logs`) |
 | `nereus analyze [PATH]` | Largest folders and files below a directory |
@@ -105,6 +106,21 @@ nereus doctor
 
 Global options: `--config <PATH>`, `-v` / `-vv` / `-vvv` for more logging,
 `-q` for errors only. Removal options: `--dry-run`, `-y/--yes`, `--permanent`.
+
+### Menu bar
+
+```sh
+nereus menubar                      # adds the icon and returns; closing the terminal keeps it
+nereus menubar --disable-login      # stop starting it at login
+```
+
+The menu shows live CPU, memory, disk and battery figures and how much space
+caches use. **Clean Caches…**, **Open Dashboard** and **Analyze Home Folder**
+open Terminal running the matching command, so cleanup still shows its full
+list and asks for confirmation: the menu bar itself never removes anything.
+**Launch at Login** installs a login item
+(`~/Library/LaunchAgents/io.github.saipulimdn.nereus.menubar.plist`); macOS may
+show a "background item added" notification the first time.
 
 ### Exit codes
 

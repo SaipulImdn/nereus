@@ -38,5 +38,23 @@ pub(crate) fn run(
         } => optimize::run(&tasks, list, dry_run, yes, out),
         Command::Dev(dev) => dev::run(ctx, dev, out),
         Command::Doctor => doctor::run(ctx, out),
+        Command::Menubar {
+            disable_login: true,
+            ..
+        } => {
+            crate::menubar::disable_login(&ctx.dirs)?;
+            writeln!(out, "The menu bar will no longer start at login.")?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Menubar { foreground, .. } => {
+            crate::menubar::run(ctx, foreground)?;
+            if !foreground {
+                writeln!(
+                    out,
+                    "NEREUS is now in the menu bar. Use its menu to quit or to launch it at login."
+                )?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }

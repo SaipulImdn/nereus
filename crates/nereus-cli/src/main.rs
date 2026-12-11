@@ -8,6 +8,7 @@ mod cli;
 mod commands;
 mod context;
 mod logging;
+mod menubar;
 mod tui;
 mod ui;
 

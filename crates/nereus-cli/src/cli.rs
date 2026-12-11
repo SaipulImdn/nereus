@@ -125,6 +125,17 @@ pub(crate) enum Command {
 
     /// Check your system and NEREUS setup for problems
     Doctor,
+
+    /// Show NEREUS in the macOS menu bar
+    Menubar {
+        /// Stay attached to this terminal instead of running in the background.
+        #[arg(long)]
+        foreground: bool,
+
+        /// Stop starting the menu bar at login, then exit.
+        #[arg(long, conflicts_with = "foreground")]
+        disable_login: bool,
+    },
 }
 
 /// Developer toolkit commands (`nereus dev ...`).
@@ -234,6 +245,21 @@ mod tests {
     fn global_flags_work_after_subcommand() {
         let cli = Cli::try_parse_from(["nereus", "status", "-vv"]).unwrap();
         assert_eq!(cli.global.verbose, 2);
+    }
+
+    #[test]
+    fn parses_menubar_flags() {
+        let cli = Cli::try_parse_from(["nereus", "menubar", "--foreground"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Menubar {
+                foreground: true,
+                disable_login: false
+            })
+        ));
+        assert!(
+            Cli::try_parse_from(["nereus", "menubar", "--foreground", "--disable-login"]).is_err()
+        );
     }
 
     #[test]
