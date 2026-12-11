@@ -32,7 +32,7 @@ anyhow = "1.0.105"
 plist = "1.10.5"
 ratatui = "0.30.2"
 tao = "0.38.0"
-sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "component"] }
 tempfile = "3.27.0"
 tray-icon = { version = "0.28.0", default-features = false }
 clap = { version = "4.6.10", features = ["derive", "wrap_help"] }

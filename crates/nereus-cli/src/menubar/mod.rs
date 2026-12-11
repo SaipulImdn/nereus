@@ -5,10 +5,12 @@
 //! processes, the largest items in the home folder and how much space caches
 //! use. Everything happens natively; nothing opens Terminal.
 //!
-//! **Clean Caches…** keeps the same safety model as `nereus clean`: it scans,
-//! shows a native confirmation dialog listing what will be removed, and only
-//! then removes items through the guarded `Remover` (to the Trash unless the
-//! configuration says otherwise), finishing with a notification.
+//! **Clean Safe Caches…** and **Clean Developer Caches…** keep the same
+//! safety model as `nereus clean`: they scan, show a native confirmation
+//! dialog listing what will be removed by category, and only then remove items
+//! through the guarded `Remover` (to the Trash unless the configuration says
+//! otherwise), finishing with a notification. Media and offline content (for
+//! example Spotify's cache) is never removed from the menu bar.
 
 mod icon;
 mod launcher;
@@ -22,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
+use nereus_cleaner::Category;
 use nereus_core::{Plan, RemovalMode, format_bytes};
 use nereus_monitor::{Monitor, ProcessOrder, Snapshot};
 use nereus_platform::{Remover, SafetyGuard, UserDirs};
@@ -90,9 +93,27 @@ fn single_instance_lock(dirs: &UserDirs) -> anyhow::Result<File> {
 /// Events delivered to the event loop from other threads.
 enum UserEvent {
     Menu(MenuEvent),
-    Reclaimable(u64),
+    Reclaimable(CacheTotals),
     Largest(Vec<(PathBuf, u64)>),
     CleanFinished,
+}
+
+/// Sizes shown in the menu, by how safe they are to remove.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CacheTotals {
+    safe: u64,
+    developer: u64,
+    kept: u64,
+}
+
+impl From<&nereus_cleaner::Scan> for CacheTotals {
+    fn from(scan: &nereus_cleaner::Scan) -> Self {
+        Self {
+            safe: scan.size_of(&Category::DEFAULT),
+            developer: scan.size_of(&[Category::Developer]),
+            kept: scan.size_of(&[Category::Media]),
+        }
+    }
 }
 
 /// Menu items whose content changes.
@@ -101,12 +122,15 @@ struct Items {
     memory: MenuItem,
     disk: MenuItem,
     battery: MenuItem,
+    temperature: MenuItem,
     processes: Submenu,
     process_rows: Vec<MenuItem>,
     largest: Submenu,
     largest_rows: Vec<(MenuId, PathBuf)>,
     reclaimable: MenuItem,
     clean: MenuItem,
+    clean_developer: MenuItem,
+    kept: MenuItem,
     login: CheckMenuItem,
     quit: MenuItem,
 }
@@ -126,12 +150,15 @@ fn build_menu(dirs: &UserDirs) -> anyhow::Result<(Menu, Items)> {
         memory: info("Memory …"),
         disk: info("Disk …"),
         battery: info("Battery …"),
+        temperature: info("Temperature …"),
         processes,
         process_rows,
         largest,
         largest_rows: Vec::new(),
-        reclaimable: info("Caches: measuring…"),
-        clean: MenuItem::new("Clean Caches…", true, None),
+        reclaimable: info("Safe to clean: measuring…"),
+        clean: MenuItem::new(CLEAN_SAFE_LABEL, true, None),
+        clean_developer: MenuItem::new(CLEAN_DEVELOPER_LABEL, true, None),
+        kept: info("Media & offline content: kept"),
         login: CheckMenuItem::new(
             "Launch at Login",
             true,
@@ -149,12 +176,15 @@ fn build_menu(dirs: &UserDirs) -> anyhow::Result<(Menu, Items)> {
         &items.memory,
         &items.disk,
         &items.battery,
+        &items.temperature,
         &PredefinedMenuItem::separator(),
         &items.processes,
         &items.largest,
         &PredefinedMenuItem::separator(),
         &items.reclaimable,
         &items.clean,
+        &items.clean_developer,
+        &items.kept,
         &PredefinedMenuItem::separator(),
         &items.login,
         &items.quit,
@@ -210,17 +240,19 @@ fn event_loop(ctx: &Context) -> anyhow::Result<()> {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 refresh(&mut monitor, &items, tray.as_ref());
             }
-            Event::UserEvent(UserEvent::Reclaimable(bytes)) => {
-                items
-                    .reclaimable
-                    .set_text(format!("Caches: {} reclaimable", format_bytes(bytes)));
+            Event::UserEvent(UserEvent::Reclaimable(totals)) => {
+                let lines = CacheLines::from(totals);
+                items.reclaimable.set_text(&lines.safe);
+                items.clean_developer.set_text(&lines.developer);
+                items.kept.set_text(&lines.kept);
             }
             Event::UserEvent(UserEvent::Largest(entries)) => {
                 set_largest(&mut items, &dirs, entries);
             }
             Event::UserEvent(UserEvent::CleanFinished) => {
-                items.clean.set_text("Clean Caches…");
+                items.clean.set_text(CLEAN_SAFE_LABEL);
                 items.clean.set_enabled(true);
+                items.clean_developer.set_enabled(true);
             }
             Event::UserEvent(UserEvent::Menu(event))
                 if handle_menu(&event, &items, &cleaner, &proxy) == Action::Quit =>
@@ -250,10 +282,19 @@ fn handle_menu(
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Action {
     let id = &event.id;
-    let result = if id == items.clean.id() {
+    let selection = if id == items.clean.id() {
+        Some(Selection::Safe)
+    } else if id == items.clean_developer.id() {
+        Some(Selection::Developer)
+    } else {
+        None
+    };
+    let result = if let Some(selection) = selection {
+        // One cleanup at a time.
         items.clean.set_text("Cleaning…");
         items.clean.set_enabled(false);
-        cleaner.spawn_clean(proxy.clone());
+        items.clean_developer.set_enabled(false);
+        cleaner.spawn_clean(selection, proxy.clone());
         Ok(())
     } else if id == items.login.id() {
         let wanted = items.login.is_checked();
@@ -284,6 +325,7 @@ fn refresh(monitor: &mut Monitor, items: &Items, tray: Option<&TrayIcon>) {
     items.memory.set_text(&lines.memory);
     items.disk.set_text(&lines.disk);
     items.battery.set_text(&lines.battery);
+    items.temperature.set_text(&lines.temperature);
     for (row, process) in items.process_rows.iter().zip(&snapshot.processes) {
         row.set_text(format!(
             "{:>5.1}%   {}   {}",
@@ -318,6 +360,52 @@ fn set_largest(items: &mut Items, dirs: &UserDirs, entries: Vec<(PathBuf, u64)>)
     }
 }
 
+const CLEAN_SAFE_LABEL: &str = "Clean Safe Caches…";
+const CLEAN_DEVELOPER_LABEL: &str = "Clean Developer Caches…";
+
+/// What a menu cleanup removes. Media and offline content is never removed
+/// from the menu bar; use `nereus clean --include media` for that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    /// Logs, updater leftovers, browser and app caches.
+    Safe,
+    /// Build, package-manager and toolchain caches.
+    Developer,
+}
+
+impl Selection {
+    fn categories(self) -> &'static [Category] {
+        match self {
+            Self::Safe => &Category::DEFAULT,
+            Self::Developer => &[Category::Developer],
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Safe => "NEREUS — Clean Safe Caches",
+            Self::Developer => "NEREUS — Clean Developer Caches",
+        }
+    }
+}
+
+/// Menu texts for the cache sizes.
+struct CacheLines {
+    safe: String,
+    developer: String,
+    kept: String,
+}
+
+impl From<CacheTotals> for CacheLines {
+    fn from(t: CacheTotals) -> Self {
+        Self {
+            safe: format!("Safe to clean: {}", format_bytes(t.safe)),
+            developer: format!("{CLEAN_DEVELOPER_LABEL} ({})", format_bytes(t.developer)),
+            kept: format!("Media & offline content: {} (kept)", format_bytes(t.kept)),
+        }
+    }
+}
+
 /// Everything the background clean needs, cheap to clone into a thread.
 #[derive(Clone)]
 struct Cleaner {
@@ -328,32 +416,29 @@ struct Cleaner {
 
 impl Cleaner {
     /// Scan, confirm with a native dialog, remove, notify, all off the main thread.
-    fn spawn_clean(&self, proxy: EventLoopProxy<UserEvent>) {
+    fn spawn_clean(&self, selection: Selection, proxy: EventLoopProxy<UserEvent>) {
         let this = self.clone();
         std::thread::spawn(move || {
-            this.clean();
-            let remaining = nereus_cleaner::scan(&this.dirs, &this.exclude).total_size();
+            this.clean(selection);
+            let remaining = CacheTotals::from(&nereus_cleaner::scan(&this.dirs, &this.exclude));
             let _ = proxy.send_event(UserEvent::Reclaimable(remaining));
             let _ = proxy.send_event(UserEvent::CleanFinished);
         });
     }
 
-    fn clean(&self) {
+    fn clean(&self, selection: Selection) {
         let home = self.dirs.home();
-        let plan = nereus_cleaner::scan(&self.dirs, &self.exclude);
+        let plan = nereus_cleaner::scan(&self.dirs, &self.exclude).plan(selection.categories());
         if plan.is_empty() {
-            let _ = native::notify(
-                "NEREUS",
-                "Nothing to clean: caches and logs are already empty.",
-            );
+            let _ = native::notify("NEREUS", "Nothing to clean in this category.");
             return;
         }
         let button = match self.mode {
             RemovalMode::Trash => "Move to Trash",
             RemovalMode::Permanent => "Delete Permanently",
         };
-        let message = clean_summary(&plan, home, self.mode);
-        match native::confirm("NEREUS — Clean Caches", &message, button) {
+        let message = clean_summary(&plan, home, self.mode, selection);
+        match native::confirm(selection.title(), &message, button) {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
@@ -376,16 +461,33 @@ impl Cleaner {
     }
 }
 
-/// The text of the clean confirmation dialog.
-fn clean_summary(plan: &Plan, home: &Path, mode: RemovalMode) -> String {
-    let mut items: Vec<_> = plan.items.iter().collect();
-    items.sort_by_key(|item| std::cmp::Reverse(item.size));
+/// The text of the clean confirmation dialog: totals per category, then
+/// the largest items, then what is kept.
+fn clean_summary(plan: &Plan, home: &Path, mode: RemovalMode, selection: Selection) -> String {
     let mut text = format!(
-        "{} item(s), {} in total, will be {}.\n\nLargest:\n",
+        "{} item(s), {} in total, will be {}.\n\n",
         plan.len(),
         format_bytes(plan.total_size()),
         ui::removal_phrase(mode)
     );
+    for category in selection.categories() {
+        let (count, bytes) = plan
+            .items
+            .iter()
+            .filter(|item| item.category == category.label())
+            .fold((0, 0), |(n, b), item| (n + 1, b + item.size));
+        if count > 0 {
+            text.push_str(&format!(
+                "{}: {} ({count}): {}.\n",
+                category.label(),
+                format_bytes(bytes),
+                category.impact()
+            ));
+        }
+    }
+    let mut items: Vec<_> = plan.items.iter().collect();
+    items.sort_by_key(|item| std::cmp::Reverse(item.size));
+    text.push_str("\nLargest:\n");
     for item in items.iter().take(DIALOG_ITEMS) {
         text.push_str(&format!(
             "• {}  ({})\n",
@@ -397,7 +499,10 @@ fn clean_summary(plan: &Plan, home: &Path, mode: RemovalMode) -> String {
     if rest > 0 {
         text.push_str(&format!("…and {rest} more.\n"));
     }
-    text.push_str("\nApplications recreate their caches when they need them. Run `nereus clean --dry-run` in a terminal to see the full list.");
+    text.push_str(match selection {
+        Selection::Safe => "\nKept: developer caches, and media & offline content (such as Spotify or chat downloads).",
+        Selection::Developer => "\nThe next build or package install downloads and rebuilds these, so it is slower once.",
+    });
     text
 }
 
@@ -430,7 +535,7 @@ fn spawn_background_scans(cleaner: &Cleaner, proxy: EventLoopProxy<UserEvent>) {
     let caches_proxy = proxy.clone();
     std::thread::spawn(move || {
         loop {
-            let bytes = nereus_cleaner::scan(&caches.dirs, &caches.exclude).total_size();
+            let bytes = CacheTotals::from(&nereus_cleaner::scan(&caches.dirs, &caches.exclude));
             if caches_proxy
                 .send_event(UserEvent::Reclaimable(bytes))
                 .is_err()
@@ -469,6 +574,7 @@ struct StatusLines {
     memory: String,
     disk: String,
     battery: String,
+    temperature: String,
 }
 
 impl From<&Snapshot> for StatusLines {
@@ -512,6 +618,7 @@ impl From<&Snapshot> for StatusLines {
             ),
             disk,
             battery,
+            temperature: format!("Temperature: {}", crate::ui::temperatures(&s.temperatures)),
         }
     }
 }
@@ -562,6 +669,7 @@ mod tests {
                 remaining: Some("1:10".into()),
                 source: None,
             }),
+            temperatures: nereus_monitor::Temperatures::default(),
         }
     }
 
@@ -573,6 +681,7 @@ mod tests {
         assert_eq!(lines.memory, "Memory: 4.0 GB of 16.0 GB (25%)");
         assert_eq!(lines.disk, "Disk: 100.0 GB free of 500.0 GB");
         assert_eq!(lines.battery, "Battery: 80% charging, 1:10 left");
+        assert_eq!(lines.temperature, "Temperature: not available");
     }
 
     #[test]
@@ -588,20 +697,38 @@ mod tests {
     fn plan() -> Plan {
         let mut plan = Plan::new();
         for i in 0..10u64 {
+            let category = if i % 2 == 0 {
+                Category::Apps
+            } else {
+                Category::Browsers
+            };
             plan.push(
                 PathBuf::from(format!("/Users/me/Library/Caches/app{i}")),
                 (i + 1) * 1_000_000,
-                "User caches",
+                category.label(),
             );
         }
         plan
     }
 
     #[test]
-    fn dialog_lists_largest_items_and_destination() {
-        let text = clean_summary(&plan(), Path::new("/Users/me"), RemovalMode::Trash);
+    fn dialog_groups_by_category_and_names_what_is_kept() {
+        let text = clean_summary(
+            &plan(),
+            Path::new("/Users/me"),
+            RemovalMode::Trash,
+            Selection::Safe,
+        );
         assert!(
             text.starts_with("10 item(s), 55.0 MB in total, will be moved to the Trash."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Browser caches: 30.0 MB (5): websites load"),
+            "{text}"
+        );
+        assert!(
+            text.contains("App caches: 25.0 MB (5): applications recreate"),
             "{text}"
         );
         assert!(
@@ -609,10 +736,35 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("…and 2 more."), "{text}");
-        assert!(!text.contains("app0 "), "smallest items are summarized");
+        assert!(text.contains("Kept: developer caches, and media"), "{text}");
 
-        let permanent = clean_summary(&plan(), Path::new("/Users/me"), RemovalMode::Permanent);
+        let permanent = clean_summary(
+            &plan(),
+            Path::new("/Users/me"),
+            RemovalMode::Permanent,
+            Selection::Safe,
+        );
         assert!(permanent.contains("deleted permanently (this cannot be undone)"));
+    }
+
+    #[test]
+    fn menu_never_selects_media() {
+        for selection in [Selection::Safe, Selection::Developer] {
+            assert!(!selection.categories().contains(&Category::Media));
+        }
+        assert!(!Selection::Safe.categories().contains(&Category::Developer));
+    }
+
+    #[test]
+    fn cache_lines() {
+        let lines = CacheLines::from(CacheTotals {
+            safe: 1_100_000_000,
+            developer: 2_900_000_000,
+            kept: 2_400_000_000,
+        });
+        assert_eq!(lines.safe, "Safe to clean: 1.1 GB");
+        assert_eq!(lines.developer, "Clean Developer Caches… (2.9 GB)");
+        assert_eq!(lines.kept, "Media & offline content: 2.4 GB (kept)");
     }
 
     #[test]

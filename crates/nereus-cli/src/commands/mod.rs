@@ -23,7 +23,7 @@ pub(crate) fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<ExitCode> {
     match command {
-        Command::Clean { removal } => clean::run(ctx, removal, out),
+        Command::Clean { include, removal } => clean::run(ctx, &include, removal, out),
         Command::Analyze { path, top } => analyze::run(ctx, path, top, out),
         Command::Monitor => {
             crate::tui::run(ctx, crate::tui::Tab::Overview).map(|()| ExitCode::SUCCESS)

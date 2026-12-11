@@ -48,6 +48,7 @@ pub(crate) fn print(s: &Snapshot, out: &mut dyn Write) -> std::io::Result<()> {
         format_bytes(s.memory.swap_used),
         format_bytes(s.memory.swap_total)
     )?;
+    writeln!(out, "Temp     {}", ui::temperatures(&s.temperatures))?;
     match &s.battery {
         Some(b) => {
             let remaining = b

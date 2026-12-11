@@ -41,6 +41,22 @@ pub(crate) fn fraction(part: u64, whole: u64) -> f64 {
     }
 }
 
+/// Formats temperatures, for example "CPU 62°C · battery 35°C".
+pub(crate) fn temperatures(t: &nereus_monitor::Temperatures) -> String {
+    let mut parts = Vec::new();
+    if let Some(cpu) = t.cpu {
+        parts.push(format!("CPU {cpu:.0}°C"));
+    }
+    if let Some(battery) = t.battery {
+        parts.push(format!("battery {battery:.0}°C"));
+    }
+    if parts.is_empty() {
+        "not available".to_owned()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 /// Prints a plan grouped by category, with subtotals and a total.
 pub(crate) fn print_plan(out: &mut dyn Write, plan: &Plan, home: &Path) -> io::Result<()> {
     let mut current: Option<&str> = None;
@@ -122,6 +138,15 @@ mod tests {
             tilde(Path::new("/Applications/X.app"), home),
             "/Applications/X.app"
         );
+    }
+
+    #[test]
+    fn formats_temperatures() {
+        let mut t = nereus_monitor::Temperatures::default();
+        assert_eq!(temperatures(&t), "not available");
+        t.cpu = Some(61.6);
+        t.battery = Some(35.2);
+        assert_eq!(temperatures(&t), "CPU 62°C · battery 35°C");
     }
 
     #[test]

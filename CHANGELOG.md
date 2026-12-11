@@ -16,14 +16,23 @@ First feature-complete version, covering roadmap phases 0 to 7.
 - **Dashboard** (`nereus`, `nereus monitor`): interactive terminal UI with
   Overview, Processes, Disks and a read-only Cleanup preview.
 - **Menu bar** (`nereus menubar`): live CPU usage next to a trident icon; a
-  menu with CPU, memory, disk, battery, top processes, the largest items in
-  the home folder (revealed in Finder on click) and reclaimable cache space.
-  **Clean Caches…** confirms with a native dialog, removes through the same
-  guarded remover as `nereus clean` and reports with a notification; nothing
-  opens Terminal. Optional Launch at Login.
-- **`nereus status`**: CPU, memory, swap, battery, disks and top processes.
+  menu with CPU, memory, disk, battery, temperature, top processes, the
+  largest items in the home folder (revealed in Finder on click) and cache
+  sizes by category. **Clean Safe Caches…** and **Clean Developer Caches…**
+  confirm with a native dialog, remove through the same guarded remover as
+  `nereus clean` and report with a notification; media and offline content is
+  never removed from the menu bar; nothing opens Terminal. Optional Launch at
+  Login.
+- **Temperatures**: CPU and battery temperature in `nereus status`, the
+  dashboard, the menu bar and `nereus doctor` (from SMC sensors on Intel and
+  IOHID sensors on Apple silicon; shown as "not available" when absent).
+- **`nereus status`**: CPU, memory, swap, temperature, battery, disks and
+  top processes.
 - **`nereus clean`**: removes entries in `~/Library/Caches` and
-  `~/Library/Logs`, skipping macOS system services and configured exclusions.
+  `~/Library/Logs`, sorted into six categories by how safe they are to
+  remove. Developer caches and media/offline content are kept unless added
+  with `--include developer|media|all`. macOS system services and configured
+  exclusions are always skipped.
 - **`nereus analyze [PATH]`**: largest entries and files, walked in parallel.
 - **`nereus uninstall [APP]`**: lists applications, or removes one with its
   related files in `~/Library`. Refuses macOS and running applications.

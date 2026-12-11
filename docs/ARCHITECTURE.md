@@ -25,7 +25,7 @@ crates/
 ├── nereus-core/         config, removal plans, byte formatting, par_map
 ├── nereus-platform/     safety guard, remover, disk usage, user dirs, tools, battery
 ├── nereus-monitor/      CPU, memory, disks, processes (sysinfo) + battery
-├── nereus-cleaner/      discovery of user caches and logs
+├── nereus-cleaner/      discovery and safety classification of caches and logs
 ├── nereus-analyzer/     directory sizes and largest files
 ├── nereus-uninstaller/  application and related-file discovery
 ├── nereus-developer/    Rust, Node.js, Go, Xcode paths; Docker and Homebrew actions
@@ -133,7 +133,8 @@ reclaimable cache space every fifteen minutes and analyzes the home folder
 every hour on background threads. A lock
 file in `~/Library/Application Support/nereus` keeps a single instance.
 
-Nothing in the menu bar opens Terminal. **Clean Caches…** runs on a
+Nothing in the menu bar opens Terminal. **Clean Safe Caches…** and
+**Clean Developer Caches…** run on a
 background thread: it scans, asks with a native dialog (`osascript display
 dialog`, with all text passed as script arguments so file names cannot inject
 AppleScript), removes through the same guarded `Remover` as `nereus clean`,

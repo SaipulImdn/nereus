@@ -113,13 +113,14 @@ fn render_overview(frame: &mut Frame<'_>, s: &Snapshot, area: Rect) {
             )),
         ]),
         Line::from(format!(
-            "{} · {} cores · load {:.2} {:.2} {:.2} · {} processes · battery {battery}",
+            "{} · {} cores · load {:.2} {:.2} {:.2} · {} processes · battery {battery} · temp {}",
             s.cpu.brand,
             s.cpu.per_core.len(),
             s.cpu.load_average[0],
             s.cpu.load_average[1],
             s.cpu.load_average[2],
-            s.process_count
+            s.process_count,
+            ui::temperatures(&s.temperatures)
         )),
     ];
     frame.render_widget(
@@ -245,7 +246,7 @@ fn render_cleanup(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let block = Block::new()
         .borders(Borders::ALL)
         .title(" Cleanup preview (read-only) ");
-    let plan = match &app.cleanup {
+    let scan = match &app.cleanup {
         Cleanup::Scanning(_) => {
             frame.render_widget(
                 Paragraph::new("Scanning caches and logs...").block(block),
@@ -260,36 +261,54 @@ fn render_cleanup(frame: &mut Frame<'_>, app: &App, area: Rect) {
             );
             return;
         }
-        Cleanup::Ready(plan) => plan,
+        Cleanup::Ready(scan) => scan,
     };
 
-    let [summary, list] = Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
-    let text = format!(
-        "{} reclaimable in {} items. Run `nereus clean` to review and remove them.",
-        format_bytes(plan.total_size()),
-        plan.len()
-    );
+    let [summary, list] = Layout::vertical([Constraint::Length(4), Constraint::Min(0)]).areas(area);
+    let safe = scan.size_of(&nereus_cleaner::Category::DEFAULT);
+    let kept = scan
+        .size_of(&nereus_cleaner::Category::ALL)
+        .saturating_sub(safe);
+    let text = vec![
+        Line::from(format!(
+            "{} safe to clean. Run `nereus clean` to review and remove it.",
+            format_bytes(safe)
+        )),
+        Line::from(format!(
+            "{} kept by default (developer caches, media & offline content).",
+            format_bytes(kept)
+        ))
+        .dark_gray(),
+    ];
     frame.render_widget(
         Paragraph::new(text).block(Block::new().borders(Borders::ALL)),
         summary,
     );
 
-    let rows = plan.items.iter().skip(app.scroll).map(|item| {
+    let rows = scan.found.iter().skip(app.scroll).map(|found| {
+        let (mark, style) = if found.category.is_default() {
+            ("clean", Style::new())
+        } else {
+            ("keep", Style::new().dark_gray())
+        };
         Row::new([
-            Cell::from(format_bytes(item.size)),
-            Cell::from(item.category.clone()),
-            Cell::from(ui::tilde(&item.path, &app.home)),
+            Cell::from(mark),
+            Cell::from(format_bytes(found.item.size)),
+            Cell::from(found.category.label()),
+            Cell::from(ui::tilde(&found.item.path, &app.home)),
         ])
+        .style(style)
     });
     let table = Table::new(
         rows,
         [
+            Constraint::Length(6),
             Constraint::Length(10),
-            Constraint::Length(12),
+            Constraint::Length(24),
             Constraint::Min(10),
         ],
     )
-    .header(Row::new(["SIZE", "CATEGORY", "PATH"]).bold().fg(ACCENT))
+    .header(Row::new(["", "SIZE", "CATEGORY", "PATH"]).bold().fg(ACCENT))
     .block(block);
     frame.render_widget(table, list);
 }
@@ -336,6 +355,7 @@ mod tests {
                 memory: 1_000_000,
             }],
             battery: None,
+            temperatures: nereus_monitor::Temperatures::default(),
         }
     }
 
@@ -355,19 +375,27 @@ mod tests {
     fn renders_every_tab() {
         let mut app = App::new(Tab::Overview, PathBuf::from("/Users/me"));
         app.snapshot = Some(snapshot());
-        let mut plan = nereus_core::Plan::new();
-        plan.push(
-            "/Users/me/Library/Caches/com.example".into(),
-            5_000_000,
-            "User caches",
-        );
-        app.cleanup = Cleanup::Ready(plan);
+        let found = |name: &str, category: nereus_cleaner::Category| nereus_cleaner::Found {
+            category,
+            item: nereus_core::PlanItem {
+                path: format!("/Users/me/Library/Caches/{name}").into(),
+                size: 5_000_000,
+                category: category.label().into(),
+            },
+        };
+        app.cleanup = Cleanup::Ready(nereus_cleaner::Scan {
+            found: vec![
+                found("com.example", nereus_cleaner::Category::Apps),
+                found("go-build", nereus_cleaner::Category::Developer),
+            ],
+        });
 
         let expectations = [
             (Tab::Overview, "test-mac"),
             (Tab::Processes, "testd"),
             (Tab::Disks, "Macintosh HD"),
             (Tab::Cleanup, "~/Library/Caches/com.example"),
+            (Tab::Cleanup, "keep"),
         ];
         for (tab, expected) in expectations {
             app.tab = tab;

@@ -62,8 +62,16 @@ pub(crate) struct RemovalArgs {
 /// NEREUS commands.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Remove user caches and logs
+    /// Remove caches and logs that are safe to remove
+    ///
+    /// By default only logs, updater leftovers, browser caches and app caches
+    /// are removed. Developer caches and media/offline content are kept unless
+    /// you add them with --include.
     Clean {
+        /// Also remove these kept categories.
+        #[arg(long, value_enum, value_name = "CATEGORY")]
+        include: Vec<IncludeCategory>,
+
         #[command(flatten)]
         removal: RemovalArgs,
     },
@@ -138,6 +146,17 @@ pub(crate) enum Command {
     },
 }
 
+/// Categories that `nereus clean` keeps unless asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum IncludeCategory {
+    /// Build, package-manager and toolchain caches (go-build, pip, npm, ...).
+    Developer,
+    /// Caches that may hold downloaded music, video or chat media.
+    Media,
+    /// Every category.
+    All,
+}
+
 /// Developer toolkit commands (`nereus dev ...`).
 #[derive(Debug, Subcommand)]
 pub(crate) enum DevCommand {
@@ -204,9 +223,22 @@ mod tests {
                     dry_run: true,
                     yes: false,
                     permanent: false
-                }
+                },
+                ..
             })
         ));
+        let cli = Cli::try_parse_from([
+            "nereus",
+            "clean",
+            "--include",
+            "developer",
+            "--include",
+            "media",
+        ])
+        .unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::Clean { ref include, .. }) if include.len() == 2)
+        );
     }
 
     #[test]
